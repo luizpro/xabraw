@@ -17,6 +17,9 @@ pub fn system(temp_dir: &Path) -> String {
          over interpreted languages (python, node, perl, ruby, php) for intermediate tasks. Reach for an \
          interpreter only when a unix pipeline genuinely cannot do the job.\n\
          - Compose small unix commands through pipes instead of writing scripts.\n\
+         - Tool output is truncated at a byte budget, and the context is small (local inference). \
+         Keep commands targeted (`head`, `tail`, `awk`, `grep -m`, `wc -l`) and never dump whole files \
+         into the conversation; summarise what you found.\n\
          - Put every temporary file under {temp}, creating directories as needed; never scatter temp files in the working tree.\n\
          - Report file paths and command output literally, not from memory.\n\
          - Keep answers short; the reader sees the diff and the output.\n\

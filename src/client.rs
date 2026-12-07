@@ -18,6 +18,7 @@ pub struct Reply {
     pub reasoning: String,
     pub calls: Vec<Call>,
     pub interrupted: bool,
+    pub truncated: bool,
     done: bool,
 }
 
@@ -51,7 +52,7 @@ pub struct Endpoint {
     http: Client,
     url: String,
     model: String,
-    max_tokens: Option<usize>,
+    max_tokens: usize,
     api_key: Option<String>,
     basic: Option<(String, String)>,
     section: Section,
@@ -61,7 +62,7 @@ impl Endpoint {
     pub fn new(
         url: &str,
         model: &str,
-        max_tokens: Option<usize>,
+        max_tokens: usize,
         api_key: Option<String>,
         basic: Option<(String, String)>,
     ) -> Self {
@@ -94,8 +95,9 @@ impl Endpoint {
             "tools": tools,
             "stream": stream,
         });
-        if let (Some(tokens), Some(map)) = (self.max_tokens, body.as_object_mut()) {
-            map.insert("max_tokens".into(), json!(tokens));
+        if self.max_tokens > 0 {
+            body.as_object_mut()
+                .map(|fields| fields.insert("max_tokens".into(), json!(self.max_tokens)));
         }
         body
     }
@@ -164,6 +166,7 @@ impl Endpoint {
             content,
             reasoning,
             calls,
+            truncated: value.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length"),
             ..Default::default()
         })
     }
@@ -213,6 +216,9 @@ fn drain(buf: &mut String, reply: &mut Reply, section: &Section) -> Result<()> {
         let Ok(value) = serde_json::from_str::<Value>(data) else {
             continue;
         };
+        if value.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length") {
+            reply.truncated = true;
+        }
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {
             section.show(text, "");

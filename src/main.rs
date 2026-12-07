@@ -37,6 +37,11 @@ struct Cli {
     history: Option<PathBuf>,
     #[arg(long, env = "XABRAW_MAX_TOOL_ROUNDS", default_value = "8", global = true)]
     max_tool_rounds: usize,
+    #[arg(long, env = "XABRAW_MAX_TOKENS", global = true)]
+    max_tokens: Option<usize>,
+    /// Fold the conversation to this many characters before each request (0 keeps it whole).
+    #[arg(long, env = "XABRAW_MAX_CONTEXT_CHARS", default_value = "0", global = true)]
+    max_context_chars: usize,
     #[arg(long, env = "XABRAW_NO_STREAM", global = true)]
     no_stream: bool,
     #[command(subcommand)]
@@ -69,16 +74,62 @@ fn system_prompt(extra: &[String], temp: &Path) -> String {
         .fold(base, |acc, line| format!("{acc}\n{line}"))
 }
 
+fn fold(messages: &mut Vec<Value>, max_chars: usize) {
+    let size = |message: &Value| message.to_string().len();
+    let total = messages.iter().map(size).sum::<usize>();
+    let folded = max_chars > 0 && total > max_chars;
+    if !folded {
+        return;
+    }
+    let system = messages
+        .iter()
+        .find(|message| message.get("role").and_then(Value::as_str) == Some("system"))
+        .cloned();
+    let budget = max_chars.saturating_sub(system.as_ref().map(size).unwrap_or(0));
+    let mut tail = messages
+        .iter()
+        .rev()
+        .skip(1)
+        .scan(0usize, |used, message| {
+            let size = size(message);
+            (*used + size < budget).then(|| {
+                *used += size;
+                message.clone()
+            })
+        })
+        .collect::<Vec<_>>();
+    tail.reverse();
+    while tail
+        .first()
+        .is_some_and(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
+    {
+        tail.remove(0);
+    }
+    let dropped = messages.len() - tail.len() - 1;
+    eprintln!("{}", format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]").dimmed());
+    *messages = system
+        .into_iter()
+        .chain(std::iter::once(json!({
+            "role": "system",
+            "content": format!("[context folded: {dropped} earlier messages dropped to stay under {max_chars} characters]"),
+        })))
+        .chain(tail)
+        .chain(messages.last().cloned())
+        .collect();
+}
+
 async fn turn(
     ep: &Endpoint,
     messages: &mut Vec<Value>,
     rounds: usize,
+    max_chars: usize,
     stream: bool,
     temp: &Path,
 ) -> Result<()> {
     let definitions = tools::definitions();
     let mut left = rounds;
     loop {
+        fold(messages, max_chars);
         let Reply {
             content,
             calls,
@@ -106,14 +157,25 @@ async fn turn(
                 "function": { "name": call.name, "arguments": call.args },
             })).collect::<Vec<_>>(),
         }));
-        left = left
-            .checked_sub(1)
-            .ok_or("tool round limit reached")?;
+        match left.checked_sub(1) {
+            Some(next) => left = next,
+            None => {
+                eprintln!("{}", "[tool round limit reached]".red());
+                calls.iter().for_each(|call| {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "name": call.name,
+                        "content": "[tool round limit reached]",
+                    }));
+                });
+                break;
+            }
+        }
         for call in &calls {
-            let args = serde_json::from_str::<Value>(&call.args).unwrap_or(json!({}));
-            eprintln!("{}", format!("tool {} {args}", call.name).yellow());
-            let output = tools::exec(&call.name, &args, temp).await;
-            eprintln!("{}", output.dimmed());
+            eprintln!("{}", format!("tool {} {}", call.name, tools::echo(&call.args)).yellow());
+            let output = tools::exec(&call.name, &call.args, temp).await;
+            eprintln!("{}", tools::echo(&output).dimmed());
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -129,6 +191,7 @@ async fn repl(
     ep: &Endpoint,
     history: &Path,
     rounds: usize,
+    max_chars: usize,
     stream: bool,
     temp: &Path,
     system: &str,
@@ -150,7 +213,7 @@ async fn repl(
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
                 messages.push(json!({ "role": "user", "content": line }));
-                turn(ep, &mut messages, rounds, stream, temp).await?;
+                turn(ep, &mut messages, rounds, max_chars, stream, temp).await?;
             }
             Err(ReadlineError::Interrupted) | Err(ReadlineError::Eof) => break,
             Err(err) => eprintln!("{}", format!("{err}").red()),
@@ -179,6 +242,7 @@ async fn run() -> Result<()> {
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,
+        cli.max_tokens,
         cli.api_key.clone(),
         cli.user.clone().zip(cli.pass.clone()),
     );
@@ -194,12 +258,13 @@ async fn run() -> Result<()> {
                 "history": history,
                 "stream": stream,
                 "max_tool_rounds": cli.max_tool_rounds,
+                "max_tokens": cli.max_tokens,
+                "max_context_chars": cli.max_context_chars,
                 "tools": tools::NAMES,
                 "cwd": std::env::current_dir()?,
             }))?
         ),
         Some(Command::Tool { name, args }) => {
-            let args = serde_json::from_str::<Value>(&args).unwrap_or(json!({}));
             println!("{}", tools::exec(&name, &args, &temp).await);
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
@@ -207,12 +272,13 @@ async fn run() -> Result<()> {
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
                 json!({ "role": "user", "content": prompt.join(" ") }),
             ];
-            turn(&ep, &mut messages, cli.max_tool_rounds, stream, &temp).await?;
+            turn(&ep, &mut messages, cli.max_tool_rounds, cli.max_context_chars, stream, &temp).await?;
         }
         _ => repl(
             &ep,
             &history,
             cli.max_tool_rounds,
+            cli.max_context_chars,
             stream,
             &temp,
             &system_prompt(&cli.system, &temp),

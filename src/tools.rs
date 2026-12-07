@@ -51,12 +51,29 @@ pub fn definitions() -> Value {
     ])
 }
 
-pub async fn exec(name: &str, args: &Value, _temp_dir: &Path) -> String {
+pub async fn exec(name: &str, raw_args: &str, _temp_dir: &Path) -> String {
+    let args = match serde_json::from_str::<Value>(raw_args) {
+        Ok(args) => args,
+        Err(err) => return format!(
+            "error: {name} got invalid JSON arguments ({err}); pass an object, e.g. {{\"path\":\"x\"}}"
+        ),
+    };
     match name {
-        "read" => read(args),
-        "write" => write(args),
-        "shell" => shell(args).await,
+        "read" => read(&args),
+        "write" => write(&args),
+        "shell" => shell(&args).await,
         other => format!("error: unknown tool `{other}`"),
+    }
+}
+
+pub const ECHO: usize = 600;
+
+pub fn echo(text: &str) -> String {
+    if text.len() > ECHO {
+        let cut = text.floor_char_boundary(ECHO);
+        format!("{}… [+{} bytes]", &text[..cut], text.len() - cut)
+    } else {
+        text.into()
     }
 }
 
@@ -65,8 +82,20 @@ fn read(args: &Value) -> String {
         .and_then(Value::as_str)
         .map(std::path::Path::new)
         .map_or("error: read needs a `path`".into(), |path| {
-            std::fs::read_to_string(path)
-                .map(clipped)
+            std::fs::read(path)
+                .map(|bytes| {
+                    String::from_utf8(bytes).map_or_else(
+                        |err| {
+                            let bytes = err.into_bytes();
+                            format!(
+                                "error: {} is not text ({} bytes, binary): pass the path to shell and use a unix tool (`strings`, `file`, `wc -c`, `od -c`, `fd -e`)",
+                                path.display(),
+                                bytes.len()
+                            )
+                        },
+                        clipped,
+                    )
+                })
                 .unwrap_or_else(|e| format!("error: read {}: {e}", path.display()))
         })
 }
@@ -75,7 +104,12 @@ fn write(args: &Value) -> String {
     let Some(path) = args.get("path").and_then(Value::as_str).map(std::path::Path::new) else {
         return "error: write needs a `path`".into();
     };
-    let content = args.get("content").and_then(Value::as_str).unwrap_or_default();
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return format!(
+            "error: write needs a string `content`; refusing to write {} with an unspecified body",
+            path.display()
+        );
+    };
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .inspect(|dir| {

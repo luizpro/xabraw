@@ -1,3 +1,4 @@
+use colored::Colorize;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -14,23 +15,53 @@ pub struct Call {
 #[derive(Debug, Default)]
 pub struct Reply {
     pub content: String,
+    pub reasoning: String,
     pub calls: Vec<Call>,
     pub interrupted: bool,
     done: bool,
+}
+
+#[derive(Debug, Default)]
+struct Section(std::cell::RefCell<String>);
+
+impl Section {
+    fn reset(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    fn show(&self, text: &str, label: &str) {
+        let mut current = self.0.borrow_mut();
+        if current.as_str() != label {
+            *current = label.to_string();
+            print!("{}", label.dimmed());
+        }
+        print!("{text}");
+        std::io::stdout().flush().ok();
+    }
+}
+
+fn reasoning_of(delta: &Value) -> Option<&str> {
+    ["reasoning", "reasoning_content", "thinking"]
+        .into_iter()
+        .filter_map(|key| delta.get(key).and_then(Value::as_str))
+        .find(|text| !text.is_empty())
 }
 
 pub struct Endpoint {
     http: Client,
     url: String,
     model: String,
+    max_tokens: Option<usize>,
     api_key: Option<String>,
     basic: Option<(String, String)>,
+    section: Section,
 }
 
 impl Endpoint {
     pub fn new(
         url: &str,
         model: &str,
+        max_tokens: Option<usize>,
         api_key: Option<String>,
         basic: Option<(String, String)>,
     ) -> Self {
@@ -38,8 +69,10 @@ impl Endpoint {
             http: Client::new(),
             url: url.into(),
             model: model.into(),
+            max_tokens,
             api_key,
             basic,
+            section: Section::default(),
         }
     }
 
@@ -55,12 +88,16 @@ impl Endpoint {
     }
 
     fn body(&self, messages: &[Value], tools: &Value, stream: bool) -> Value {
-        json!({
+        let mut body = json!({
             "model": self.model,
             "messages": messages,
             "tools": tools,
             "stream": stream,
-        })
+        });
+        if let (Some(tokens), Some(map)) = (self.max_tokens, body.as_object_mut()) {
+            map.insert("max_tokens".into(), json!(tokens));
+        }
+        body
     }
 
     pub async fn completion(
@@ -77,6 +114,7 @@ impl Endpoint {
     }
 
     async fn once(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
+        self.section.reset();
         let resp = self.request(&self.body(messages, tools, false)).send().await?;
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -114,16 +152,24 @@ impl Endpoint {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        print!("{}", content);
+        let reasoning = reasoning_of(&message).unwrap_or_default().to_string();
+        if !reasoning.is_empty() {
+            self.section.show(&reasoning, "thinking: ");
+            println!();
+        }
+        self.section.show(&content, "");
+        println!();
         std::io::stdout().flush().ok();
         Ok(Reply {
             content,
+            reasoning,
             calls,
             ..Default::default()
         })
     }
 
     async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
+        self.section.reset();
         let mut resp = self.request(&self.body(messages, tools, true)).send().await?;
         let status = resp.status();
         if !status.is_success() {
@@ -137,7 +183,7 @@ impl Endpoint {
                 chunk = future => match chunk? {
                     Some(bytes) => {
                         buf.push_str(&String::from_utf8_lossy(&bytes));
-                        drain(&mut buf, &mut reply)?;
+                        drain(&mut buf, &mut reply, &self.section)?;
                     }
                     None => break,
                 },
@@ -153,7 +199,7 @@ impl Endpoint {
     }
 }
 
-fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
+fn drain(buf: &mut String, reply: &mut Reply, section: &Section) -> Result<()> {
     while let Some(pos) = buf.find('\n') {
         let line = buf[..pos].trim_end_matches('\r').to_string();
         buf.drain(..=pos);
@@ -169,9 +215,12 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
         };
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {
-            print!("{text}");
-            std::io::stdout().flush().ok();
+            section.show(text, "");
             reply.content.push_str(text);
+        }
+        if let Some(text) = delta.and_then(reasoning_of) {
+            section.show(text, "thinking: ");
+            reply.reasoning.push_str(text);
         }
         if let Some(list) = delta.and_then(|d| d.get("tool_calls")).and_then(Value::as_array) {
             list.iter().for_each(|tc| {

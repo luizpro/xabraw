@@ -1,0 +1,22 @@
+[package]
+name = "xabraw"
+version = "0.1.0"
+edition = "2024"
+description = "Minimalist agent harness speaking OpenAI-compatible chat completions, built for local endpoints"
+license = "MIT"
+repository = "https://git.luiz.pro/xabraw/xabraw"
+readme = "README.md"
+keywords = ["cli", "agent", "llm", "openai", "harness"]
+categories = ["command-line-utilities"]
+rust-version = "1.85"
+exclude = ["/temp/", "/history"]
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+colored = "3"
+dirs = "7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots"] }
+rustyline = { version = "19", features = ["with-file-history"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "fs", "time", "signal", "process"] }

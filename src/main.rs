@@ -37,10 +37,13 @@ struct Cli {
     history: Option<PathBuf>,
     #[arg(long, env = "XABRAW_MAX_TOOL_ROUNDS", default_value = "8", global = true)]
     max_tool_rounds: usize,
-    #[arg(long, env = "XABRAW_MAX_TOKENS", global = true)]
-    max_tokens: Option<usize>,
+    /// Bytes of tool output kept per call (0 keeps it whole).
+    #[arg(long, env = "XABRAW_MAX_TOOL_BYTES", default_value_t = tools::MAX_OUTPUT, global = true)]
+    max_tool_bytes: usize,
+    #[arg(long, env = "XABRAW_MAX_TOKENS", default_value = "2048", global = true)]
+    max_tokens: usize,
     /// Fold the conversation to this many characters before each request (0 keeps it whole).
-    #[arg(long, env = "XABRAW_MAX_CONTEXT_CHARS", default_value = "0", global = true)]
+    #[arg(long, env = "XABRAW_MAX_CONTEXT_CHARS", default_value = "12000", global = true)]
     max_context_chars: usize,
     #[arg(long, env = "XABRAW_NO_STREAM", global = true)]
     no_stream: bool,
@@ -106,7 +109,10 @@ fn fold(messages: &mut Vec<Value>, max_chars: usize) {
         tail.remove(0);
     }
     let dropped = messages.len() - tail.len() - 1;
-    eprintln!("{}", format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]").dimmed());
+    let notice = (dropped > 0)
+        .then(|| format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]"))
+        .unwrap_or_else(|| format!("[context over budget: the newest message alone is {total} > {max_chars} chars]"));
+    eprintln!("{}", notice.dimmed());
     *messages = system
         .into_iter()
         .chain(std::iter::once(json!({
@@ -123,8 +129,8 @@ async fn turn(
     messages: &mut Vec<Value>,
     rounds: usize,
     max_chars: usize,
+    max_bytes: usize,
     stream: bool,
-    temp: &Path,
 ) -> Result<()> {
     let definitions = tools::definitions();
     let mut left = rounds;
@@ -134,8 +140,12 @@ async fn turn(
             content,
             calls,
             interrupted,
+            truncated,
             ..
         } = ep.completion(messages, &definitions, stream).await?;
+        if truncated {
+            eprintln!("{}", "[answer hit --max-tokens; raise it for long output]".yellow());
+        }
         if interrupted {
             eprintln!("{}", "[generation interrupted]".red());
             messages.push(json!({
@@ -174,7 +184,7 @@ async fn turn(
         }
         for call in &calls {
             eprintln!("{}", format!("tool {} {}", call.name, tools::echo(&call.args)).yellow());
-            let output = tools::exec(&call.name, &call.args, temp).await;
+            let output = tools::exec(&call.name, &call.args, max_bytes).await;
             eprintln!("{}", tools::echo(&output).dimmed());
             messages.push(json!({
                 "role": "tool",
@@ -192,8 +202,8 @@ async fn repl(
     history: &Path,
     rounds: usize,
     max_chars: usize,
+    max_bytes: usize,
     stream: bool,
-    temp: &Path,
     system: &str,
 ) -> Result<()> {
     let mut editor = DefaultEditor::new()?;
@@ -213,7 +223,7 @@ async fn repl(
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
                 messages.push(json!({ "role": "user", "content": line }));
-                turn(ep, &mut messages, rounds, max_chars, stream, temp).await?;
+                turn(ep, &mut messages, rounds, max_chars, max_bytes, stream).await?;
             }
             Err(ReadlineError::Interrupted) | Err(ReadlineError::Eof) => break,
             Err(err) => eprintln!("{}", format!("{err}").red()),
@@ -258,6 +268,7 @@ async fn run() -> Result<()> {
                 "history": history,
                 "stream": stream,
                 "max_tool_rounds": cli.max_tool_rounds,
+                "max_tool_bytes": cli.max_tool_bytes,
                 "max_tokens": cli.max_tokens,
                 "max_context_chars": cli.max_context_chars,
                 "tools": tools::NAMES,
@@ -265,22 +276,30 @@ async fn run() -> Result<()> {
             }))?
         ),
         Some(Command::Tool { name, args }) => {
-            println!("{}", tools::exec(&name, &args, &temp).await);
+            println!("{}", tools::exec(&name, &args, cli.max_tool_bytes).await);
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let mut messages = vec![
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
                 json!({ "role": "user", "content": prompt.join(" ") }),
             ];
-            turn(&ep, &mut messages, cli.max_tool_rounds, cli.max_context_chars, stream, &temp).await?;
+            turn(
+                &ep,
+                &mut messages,
+                cli.max_tool_rounds,
+                cli.max_context_chars,
+                cli.max_tool_bytes,
+                stream,
+            )
+            .await?;
         }
         _ => repl(
             &ep,
             &history,
             cli.max_tool_rounds,
             cli.max_context_chars,
+            cli.max_tool_bytes,
             stream,
-            &temp,
             &system_prompt(&cli.system, &temp),
         )
         .await?,

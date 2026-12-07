@@ -1,11 +1,9 @@
-use std::path::Path;
-
 use serde_json::{json, Value};
 use tokio::process::Command;
 
 pub const NAMES: [&str; 3] = ["read", "write", "shell"];
 
-const MAX_OUTPUT: usize = 20_000;
+pub const MAX_OUTPUT: usize = 8_000;
 
 pub fn definitions() -> Value {
     json!([
@@ -51,7 +49,7 @@ pub fn definitions() -> Value {
     ])
 }
 
-pub async fn exec(name: &str, raw_args: &str, _temp_dir: &Path) -> String {
+pub async fn exec(name: &str, raw_args: &str, max_bytes: usize) -> String {
     let args = match serde_json::from_str::<Value>(raw_args) {
         Ok(args) => args,
         Err(err) => return format!(
@@ -59,9 +57,9 @@ pub async fn exec(name: &str, raw_args: &str, _temp_dir: &Path) -> String {
         ),
     };
     match name {
-        "read" => read(&args),
+        "read" => read(&args, max_bytes),
         "write" => write(&args),
-        "shell" => shell(&args).await,
+        "shell" => shell(&args, max_bytes).await,
         other => format!("error: unknown tool `{other}`"),
     }
 }
@@ -77,7 +75,7 @@ pub fn echo(text: &str) -> String {
     }
 }
 
-fn read(args: &Value) -> String {
+fn read(args: &Value, max_bytes: usize) -> String {
     args.get("path")
         .and_then(Value::as_str)
         .map(std::path::Path::new)
@@ -93,7 +91,7 @@ fn read(args: &Value) -> String {
                                 bytes.len()
                             )
                         },
-                        clipped,
+                        move |text| clipped(text, max_bytes),
                     )
                 })
                 .unwrap_or_else(|e| format!("error: read {}: {e}", path.display()))
@@ -121,7 +119,7 @@ fn write(args: &Value) -> String {
     )
 }
 
-async fn shell(args: &Value) -> String {
+async fn shell(args: &Value, max_bytes: usize) -> String {
     let Some(command) = args.get("command").and_then(Value::as_str) else {
         return "error: shell needs a `command`".into();
     };
@@ -140,14 +138,14 @@ async fn shell(args: &Value) -> String {
             .into_iter()
             .collect::<String>()
         })
-        .map(clipped)
+        .map(move |text| clipped(text, max_bytes))
         .unwrap_or_else(|e| format!("error: shell: {e}"))
 }
 
-fn clipped(text: String) -> String {
-    if text.len() > MAX_OUTPUT {
-        let cut = text.floor_char_boundary(MAX_OUTPUT);
-        format!("{}\n… truncated at {MAX_OUTPUT} bytes", &text[..cut])
+fn clipped(text: String, max_bytes: usize) -> String {
+    if text.len() > max_bytes {
+        let cut = text.floor_char_boundary(max_bytes);
+        format!("{}\n… truncated at {max_bytes} bytes", &text[..cut])
     } else {
         text
     }

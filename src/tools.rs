@@ -22,6 +22,14 @@ pub fn definitions() -> Value {
     ])
 }
 
+/// Human form of shell call args: `$ command` instead of a JSON dump.
+pub fn command(raw_args: &str) -> String {
+    serde_json::from_str::<Value>(raw_args)
+        .ok()
+        .and_then(|args| args.get("command").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| raw_args.to_string())
+}
+
 pub async fn exec(name: &str, raw_args: &str, max_bytes: usize) -> String {
     let args = match serde_json::from_str::<Value>(raw_args) {
         Ok(args) => args,
@@ -34,17 +42,6 @@ pub async fn exec(name: &str, raw_args: &str, max_bytes: usize) -> String {
     match name {
         "shell" => shell(&args, max_bytes).await,
         other => format!("error: unknown tool `{other}`"),
-    }
-}
-
-pub const ECHO: usize = 600;
-
-pub fn echo(text: &str) -> String {
-    if text.len() > ECHO {
-        let cut = text.floor_char_boundary(ECHO);
-        format!("{}… [+{} bytes]", &text[..cut], text.len() - cut)
-    } else {
-        text.into()
     }
 }
 

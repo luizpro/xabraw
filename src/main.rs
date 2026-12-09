@@ -227,12 +227,12 @@ async fn turn(
         for call in &calls {
             let start = std::time::Instant::now();
             eprintln!("{}", format!("$ {}", tools::command(&call.args)).yellow());
-            let output = tools::exec(&call.name, &call.args, max_bytes).await;
+            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes).await;
             let elapsed = start.elapsed();
             for line in output.lines() {
                 eprintln!("{}", line.dimmed());
             }
-            eprintln!("{}", format!("({:.2}s)", elapsed.as_secs_f64()).dimmed());
+            eprintln!("{}", format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit).dimmed());
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -270,7 +270,7 @@ async fn repl(
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
-                eprintln!("{}", format!("[user] {line}").green());
+
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, rounds, max_chars, max_bytes, stream).await?;
             }
@@ -327,11 +327,12 @@ async fn run() -> Result<()> {
         ),
         Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)),
         Some(Command::Tool { name, args }) => {
-            println!("{}", tools::exec(&name, &args, cli.max_tool_bytes).await);
+            let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes).await;
+            println!("{}", output);
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");
-            eprintln!("{}", format!("[user] {text}").green());
+
             let mut messages = vec![
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
                 json!({ "role": "user", "content": text }),

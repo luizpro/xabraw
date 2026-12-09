@@ -79,8 +79,8 @@ valid value there, use a large number).
 
 ## Behavior
 
-- **Traffic is color-coded and labeled.** User input prints as a green
-  `[user]` line, reasoning streams behind a magenta `think:` label, the answer
+- **Traffic is color-coded and labeled.** Reasoning streams
+  behind a magenta `think:` label, the answer
   prints in cyan behind the model name (`swift-1.5-iq3_s: `), tool calls go to
   stderr in yellow as `$ command` and their output dimmed underneath, with the
   elapsed time in dimmed `(0.42s)` after the last line. Answer text goes to

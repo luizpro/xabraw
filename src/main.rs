@@ -26,7 +26,7 @@ struct Cli {
     #[arg(
         long,
         env = "XABRAW_URL",
-        default_value = "http://localhost:8080/v1/chat/completions",
+        default_value = "http://127.0.0.1:8080/v1/chat/completions",
         global = true
     )]
     url: String,
@@ -161,14 +161,26 @@ fn compact(messages: &mut Vec<Value>, max_chars: usize) {
         );
     }
 }
-async fn turn(
-    ep: &Endpoint,
-    messages: &mut Vec<Value>,
+/// Limits and flags shared by a single turn of the conversation.
+struct TurnConfig {
     rounds: usize,
     max_chars: usize,
     max_bytes: usize,
     stream: bool,
+}
+
+async fn turn(
+    ep: &Endpoint,
+    messages: &mut Vec<Value>,
+    cfg: &TurnConfig,
 ) -> Result<()> {
+    let TurnConfig {
+        rounds,
+        max_chars,
+        max_bytes,
+        stream,
+    } = cfg;
+    let (rounds, max_chars, max_bytes, stream) = (*rounds, *max_chars, *max_bytes, *stream);
     let definitions = tools::definitions();
     let mut left = rounds;
     loop {
@@ -249,10 +261,7 @@ async fn repl(
     ep: &Endpoint,
     history: &Path,
     temp: &Path,
-    rounds: usize,
-    max_chars: usize,
-    max_bytes: usize,
-    stream: bool,
+    cfg: &TurnConfig,
     username: &str,
     system: &str,
 ) -> Result<()> {
@@ -284,7 +293,7 @@ async fn repl(
                 editor.add_history_entry(line.as_str())?;
 
                 messages.push(json!({ "role": "user", "content": line }));
-                turn(ep, &mut messages, rounds, max_chars, max_bytes, stream).await?;
+                turn(ep, &mut messages, cfg).await?;
             }
             Err(ReadlineError::Interrupted) => match editor::take_requests().pop() {
                 Some(editor::Request::Quit) => break,
@@ -361,6 +370,12 @@ async fn run() -> Result<()> {
         cli.user.clone().zip(cli.pass.clone()),
     );
     let stream = !cli.no_stream;
+    let cfg = TurnConfig {
+        rounds: cli.max_tool_rounds,
+        max_chars: cli.max_context_chars,
+        max_bytes: cli.max_tool_bytes,
+        stream,
+    };
     match cli.command {
         Some(Command::Config) => println!(
             "{}",
@@ -392,25 +407,15 @@ async fn run() -> Result<()> {
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
                 json!({ "role": "user", "content": text }),
             ];
-            turn(
-                &ep,
-                &mut messages,
-                cli.max_tool_rounds,
-                cli.max_context_chars,
-                cli.max_tool_bytes,
-                stream,
-            )
-            .await?;
+            turn(&ep, &mut messages, &cfg)
+                .await?;
         }
         _ => {
             repl(
                 &ep,
                 &history,
                 &temp,
-                cli.max_tool_rounds,
-                cli.max_context_chars,
-                cli.max_tool_bytes,
-                stream,
+                &cfg,
                 &resolved_username(&cli),
                 &system_prompt(&cli.system, &temp),
             )

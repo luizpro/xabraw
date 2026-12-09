@@ -32,7 +32,7 @@ Every flag is also readable from the environment (clap `env` support):
 
 | flag | env | default |
 | --- | --- | --- |
-| `--url` | `XABRAW_URL` | `http://localhost:8080/v1/chat/completions` |
+| `--url` | `XABRAW_URL` | `http://127.0.0.1:8080/v1/chat/completions` |
 | `--model` | `XABRAW_MODEL` | `swift-1.5-iq3_s` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--user` / `--pass` | `XABRAW_USER` / `XABRAW_PASS` | basic auth, off unless both are set |

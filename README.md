@@ -63,8 +63,8 @@ Every flag is also readable from the environment (clap `env` support):
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
 | `--user` | `USER` (native) | REPL prompt name (`username >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
-| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/xabraw/temp` |
-| `--history` | `XABRAW_HISTORY` | `$HOME/xabraw/history` |
+| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.config/xabraw/temp` |
+| `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
@@ -140,8 +140,8 @@ valid value there, use a large number).
   by a one-line `[context compacted: N …]` notice. `0` keeps the whole
   conversation.
 - **History.** The REPL persists its history with rustyline in
-  `$HOME/xabraw/history`, and reloads it on start.
-- **Temp files.** `$HOME/xabraw/temp` is created at startup and named in the
+  `$HOME/.config/xabraw/prompt_history.txt`, and reloads it on start.
+- **Temp files.** `$HOME/.config/xabraw/temp` is created at startup and named in the
   system prompt, so the harness puts scratch files there instead of the
   working tree.
 - **System prompt.** It tells the model to prefer unix tools (`sh`, `sed`,
@@ -151,7 +151,16 @@ valid value there, use a large number).
   `shell` is the only tool: no separate read/write, since `cat`, `sed`, `grep`
   and `tee` already do that job.
 
+- **Prompt files.** On first run the config dir `$HOME/.config/xabraw/` is created and
+  seeded with the two prompt files below, used as-is afterwards (edit them
+  freely); xabraw never rewrites them unless you delete them. The system prompt
+  itself tells the model that changes may only be made on the user's explicit
+  request. Audit them here:
+  [`system_prompt.txt`](prompts/system_prompt.txt) and
+  [`compaction_prompt.txt`](prompts/compaction_prompt.txt).
+
 ## Dependencies
+
 
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor keys), `colored`

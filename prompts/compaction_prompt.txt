@@ -1,0 +1,8 @@
+You are compacting the middle of a conversation. Write one short paragraph
+(in the same language as the conversation) that a fresh assistant can act on:
+- the original task and any decisions or constraints the user set;
+- file paths, commands and outputs already established as facts;
+- what was tried and failed, so it is not repeated;
+- exactly where the work stands and what the newest request needs.
+State everything literally from the messages; never guess. Output only the
+summary, no preamble.

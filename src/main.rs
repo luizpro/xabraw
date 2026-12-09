@@ -227,12 +227,12 @@ async fn turn(
         for call in &calls {
             let start = std::time::Instant::now();
             eprintln!("{}", format!("$ {}", tools::command(&call.args)).yellow());
-            let output = tools::exec(&call.name, &call.args, max_bytes).await;
+            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes).await;
             let elapsed = start.elapsed();
             for line in output.lines() {
                 eprintln!("{}", line.dimmed());
             }
-            eprintln!("{}", format!("({:.2}s)", elapsed.as_secs_f64()).dimmed());
+            eprintln!("{}", format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit).dimmed());
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -327,7 +327,8 @@ async fn run() -> Result<()> {
         ),
         Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)),
         Some(Command::Tool { name, args }) => {
-            println!("{}", tools::exec(&name, &args, cli.max_tool_bytes).await);
+            let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes).await;
+            println!("{}", output);
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");

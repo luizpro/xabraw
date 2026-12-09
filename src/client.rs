@@ -220,6 +220,9 @@ impl Endpoint {
                 }
             }
         }
+        if reply.content.trim().is_empty() {
+            println!("{}", format!("{}[empty output]", self.model_label()).cyan());
+        }
         println!();
         std::io::stdout().flush().ok();
         Ok(reply)

@@ -1,3 +1,6 @@
+> **Disclaimer:** the first version of this project is vibecoded — it will be
+> human-revised in future releases. It is an MVP and the API is unstable.
+
 # xabraw
 
 A minimalist agent harness: a CLI that talks to any OpenAI-compatible
@@ -35,15 +38,15 @@ Every flag is also readable from the environment (clap `env` support):
 | `--url` | `XABRAW_URL` | `http://127.0.0.1:8080/v1/chat/completions` |
 | `--model` | `XABRAW_MODEL` | `swift-1.5-iq3_s` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
-| `--user` / `--pass` | `XABRAW_USER` / `XABRAW_PASS` | basic auth, off unless both are set |
-| `--username` | `XABRAW_USERNAME` | REPL prompt name (`username >`); falls back to `$USER`, then `user` |
+| `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
+| `--user` | `USER` (native) | REPL prompt name (`username >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/xabraw/temp` |
 | `--history` | `XABRAW_HISTORY` | `$HOME/xabraw/history` |
-| `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `32` |
+| `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
-| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `65536` (`0` = no compaction) |
+| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
 | `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
 
 ## Tools
@@ -108,7 +111,7 @@ valid value there, use a large number).
   prints `[answer hit --max-tokens; raise it for long output]`; if the head and
   the newest request alone still exceed `--max-context-chars`, it prints
   `[context over budget: …]` instead of compacting silently.
-- **Context compaction.** `--max-context-chars` (default `65536`) compacts the
+- **Context compaction.** `--max-context-chars` (default `1048576`) compacts the
   conversation before each request when it nears the budget: the initial system
   prompt and the newest user request onward are kept verbatim (so the current
   turn's tool results survive), everything between them is dropped and replaced

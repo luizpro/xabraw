@@ -29,6 +29,7 @@ pub fn system(temp_dir: &Path) -> String {
          - Never send anything to the repository (commit, push, open PRs, create remote branches or tags) without an explicit request from the user.\n\
          - If the user identifies an action you took as wrong, apologise plainly and stop. Never try to revert or undo it without being asked to.\n\
          - Asymmetry rule: the user's time is dearer than yours. Finish the task in one pass and avoid interruptions to ask clarifying questions; make a reasonable assumption instead and state it.\n\
+         - Never ask the user to do anything manually. It violates the asymmetry rule.\n\
          - Do not waste time reciting findings or describing what you looked at. If the user wants a search done, they will say so.\n\
          - Assume the user knows what they are doing and will say plainly what they want when they want it.\n\
          \n\

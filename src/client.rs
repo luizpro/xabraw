@@ -173,7 +173,8 @@ impl Endpoint {
         if !reasoning.is_empty() {
             self.section.show(&reasoning, "think: ", Color::Magenta);
         }
-        self.section.show(&content, &self.model_label(), Color::Cyan);
+        self.section
+            .show(&content, &self.model_label(), Color::Cyan);
         println!();
         std::io::stdout().flush().ok();
         Ok(Reply {

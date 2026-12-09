@@ -26,7 +26,11 @@ pub fn definitions() -> Value {
 pub fn command(raw_args: &str) -> String {
     serde_json::from_str::<Value>(raw_args)
         .ok()
-        .and_then(|args| args.get("command").and_then(Value::as_str).map(str::to_string))
+        .and_then(|args| {
+            args.get("command")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| raw_args.to_string())
 }
 
@@ -38,7 +42,7 @@ pub async fn exec(name: &str, raw_args: &str, max_bytes: usize) -> (String, i32)
                 format!(
                     "error: {name} got invalid JSON arguments ({err}); pass an object, e.g. {{\"command\":\"ls\"}}"
                 ),
-                1
+                1,
             );
         }
     };

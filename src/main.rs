@@ -39,13 +39,13 @@ struct Cli {
     model: String,
     #[arg(long, env = "XABRAW_API_KEY", global = true)]
     api_key: Option<String>,
-    /// Username shown in the REPL prompt (`username >`). Falls back to $USER, then "user".
-    #[arg(long, env = "XABRAW_USERNAME", global = true)]
-    username: Option<String>,
-    #[arg(long, env = "XABRAW_USER", global = true)]
-    user: Option<String>,
-    #[arg(long, env = "XABRAW_PASS", global = true)]
-    pass: Option<String>,
+    /// Username shown in the REPL prompt (`username >`).
+    #[arg(long, env = "USER", default_value = "user", global = true)]
+    user: String,
+    #[arg(long, env = "XABRAW_AUTH_USER", global = true)]
+    auth_user: Option<String>,
+    #[arg(long, env = "XABRAW_AUTH_PASS", global = true)]
+    auth_pass: Option<String>,
     #[arg(long, env = "XABRAW_SYSTEM", num_args = 1, global = true)]
     system: Vec<String>,
     #[arg(long, env = "XABRAW_TEMP_DIR", global = true)]
@@ -55,7 +55,7 @@ struct Cli {
     #[arg(
         long,
         env = "XABRAW_MAX_TOOL_ROUNDS",
-        default_value = "32",
+        default_value = "512",
         global = true
     )]
     max_tool_rounds: usize,
@@ -64,11 +64,12 @@ struct Cli {
     max_tool_bytes: usize,
     #[arg(long, env = "XABRAW_MAX_TOKENS", default_value = "4096", global = true)]
     max_tokens: usize,
-    /// Fold the conversation to this many characters before each request (0 keeps it whole).
+    /// Fold the conversation to this many characters before each request (0 keeps
+    /// it whole); assumes a provider with a 256k-token context.
     #[arg(
         long,
         env = "XABRAW_MAX_CONTEXT_CHARS",
-        default_value = "65536",
+        default_value = "1048576",
         global = true
     )]
     max_context_chars: usize,
@@ -98,14 +99,6 @@ fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
         .ok_or_else(|| format!("no --{sub} given and HOME is not set").into())
 }
 
-/// REPL prompt name: --username, else $USER, else "user".
-fn resolved_username(cli: &Cli) -> String {
-    cli.username
-        .clone()
-        .or_else(|| std::env::var("USER").ok())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "user".into())
-}
 
 fn system_prompt(extra: &[String], temp: &Path) -> String {
     let base = prompt::system(temp);
@@ -282,9 +275,17 @@ async fn repl(
                 messages = vec![json!({ "role": "system", "content": system })];
                 println!("{}", "conversation reset".dimmed());
             }
+            Ok(line) if line.trim() == "/compact" => {
+                let before = messages.len();
+                compact(&mut messages, cfg.max_chars);
+                println!(
+                    "{}",
+                    format!("conversation compacted: {before} > {} messages", messages.len()).dimmed()
+                );
+            }
             Ok(line) if line.trim() == "/help" => {
                 println!(
-                    "/help  /reset  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                    "/help  /reset  /compact  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
                     editor::editor_command().0.to_string_lossy(),
                     history.display()
                 );
@@ -367,7 +368,7 @@ async fn run() -> Result<()> {
         &cli.model,
         cli.max_tokens,
         cli.api_key.clone(),
-        cli.user.clone().zip(cli.pass.clone()),
+        cli.auth_user.clone().zip(cli.auth_pass.clone()),
     );
     let stream = !cli.no_stream;
     let cfg = TurnConfig {
@@ -382,7 +383,7 @@ async fn run() -> Result<()> {
             serde_json::to_string_pretty(&json!({
                 "url": cli.url,
                 "model": cli.model,
-                "auth": { "bearer": cli.api_key.is_some(), "basic": cli.user.is_some() && cli.pass.is_some() },
+                "auth": { "bearer": cli.api_key.is_some(), "basic": cli.auth_user.is_some() && cli.auth_pass.is_some() },
                 "temp_dir": temp,
                 "history": history,
                 "temp_chars": std::fs::read(temp.join("turn_001.txt")).map(|t| t.len()).unwrap_or(0),
@@ -416,7 +417,7 @@ async fn run() -> Result<()> {
                 &history,
                 &temp,
                 &cfg,
-                &resolved_username(&cli),
+                &cli.user,
                 &system_prompt(&cli.system, &temp),
             )
             .await?

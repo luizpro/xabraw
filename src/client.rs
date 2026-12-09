@@ -1,6 +1,6 @@
-use colored::Colorize;
+use colored::{Color, Colorize};
 use reqwest::{Client, RequestBuilder};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::Write;
 
 use crate::Result;
@@ -30,13 +30,16 @@ impl Section {
         self.0.borrow_mut().clear();
     }
 
-    fn show(&self, text: &str, label: &str) {
+    fn show(&self, text: &str, label: &str, color: Color) {
         let mut current = self.0.borrow_mut();
         if current.as_str() != label {
+            if !current.is_empty() {
+                println!();
+            }
             *current = label.to_string();
-            print!("{}", label.dimmed());
+            print!("{}", label.color(color));
         }
-        print!("{text}");
+        print!("{}", text.color(color));
         std::io::stdout().flush().ok();
     }
 }
@@ -117,7 +120,10 @@ impl Endpoint {
 
     async fn once(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
         self.section.reset();
-        let resp = self.request(&self.body(messages, tools, false)).send().await?;
+        let resp = self
+            .request(&self.body(messages, tools, false))
+            .send()
+            .await?;
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -134,7 +140,11 @@ impl Endpoint {
             .map(|list| {
                 list.iter()
                     .map(|tc| Call {
-                        id: tc.get("id").and_then(Value::as_str).unwrap_or_default().into(),
+                        id: tc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .into(),
                         name: tc
                             .pointer("/function/name")
                             .and_then(Value::as_str)
@@ -156,27 +166,36 @@ impl Endpoint {
             .to_string();
         let reasoning = reasoning_of(&message).unwrap_or_default().to_string();
         if !reasoning.is_empty() {
-            self.section.show(&reasoning, "thinking: ");
-            println!();
+            self.section.show(&reasoning, "think: ", Color::Magenta);
         }
-        self.section.show(&content, "");
+        self.section.show(&content, "model: ", Color::Cyan);
         println!();
         std::io::stdout().flush().ok();
         Ok(Reply {
             content,
             reasoning,
             calls,
-            truncated: value.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length"),
+            truncated: value
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                == Some("length"),
             ..Default::default()
         })
     }
 
     async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
         self.section.reset();
-        let mut resp = self.request(&self.body(messages, tools, true)).send().await?;
+        let mut resp = self
+            .request(&self.body(messages, tools, true))
+            .send()
+            .await?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(format!("{status}: {}", clipped(&resp.text().await.unwrap_or_default())).into());
+            return Err(format!(
+                "{status}: {}",
+                clipped(&resp.text().await.unwrap_or_default())
+            )
+            .into());
         }
         let mut reply = Reply::default();
         let mut buf = String::new();
@@ -216,19 +235,26 @@ fn drain(buf: &mut String, reply: &mut Reply, section: &Section) -> Result<()> {
         let Ok(value) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        if value.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length") {
+        if value
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("length")
+        {
             reply.truncated = true;
         }
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {
-            section.show(text, "");
+            section.show(text, "model: ", Color::Cyan);
             reply.content.push_str(text);
         }
         if let Some(text) = delta.and_then(reasoning_of) {
-            section.show(text, "thinking: ");
+            section.show(text, "think: ", Color::Magenta);
             reply.reasoning.push_str(text);
         }
-        if let Some(list) = delta.and_then(|d| d.get("tool_calls")).and_then(Value::as_array) {
+        if let Some(list) = delta
+            .and_then(|d| d.get("tool_calls"))
+            .and_then(Value::as_array)
+        {
             list.iter().for_each(|tc| {
                 let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 while reply.calls.len() <= idx {

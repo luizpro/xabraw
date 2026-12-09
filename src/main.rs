@@ -7,20 +7,34 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
-use serde_json::{json, Value};
+use rustyline::error::ReadlineError;
+use serde_json::{Value, json};
 
 use client::{Endpoint, Reply};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Parser)]
-#[command(name = "xabraw", version, about = "Minimalist agent harness for OpenAI-compatible endpoints")]
+#[command(
+    name = "xabraw",
+    version,
+    about = "Minimalist agent harness for OpenAI-compatible endpoints"
+)]
 struct Cli {
-    #[arg(long, env = "XABRAW_URL", default_value = "http://localhost:8080/v1/chat/completions", global = true)]
+    #[arg(
+        long,
+        env = "XABRAW_URL",
+        default_value = "http://localhost:8080/v1/chat/completions",
+        global = true
+    )]
     url: String,
-    #[arg(long, env = "XABRAW_MODEL", default_value = "swift-1.5-iq3_s", global = true)]
+    #[arg(
+        long,
+        env = "XABRAW_MODEL",
+        default_value = "swift-1.5-iq3_s",
+        global = true
+    )]
     model: String,
     #[arg(long, env = "XABRAW_API_KEY", global = true)]
     api_key: Option<String>,
@@ -35,15 +49,25 @@ struct Cli {
     temp_dir: Option<PathBuf>,
     #[arg(long, env = "XABRAW_HISTORY", global = true)]
     history: Option<PathBuf>,
-    #[arg(long, env = "XABRAW_MAX_TOOL_ROUNDS", default_value = "8", global = true)]
+    #[arg(
+        long,
+        env = "XABRAW_MAX_TOOL_ROUNDS",
+        default_value = "32",
+        global = true
+    )]
     max_tool_rounds: usize,
     /// Bytes of tool output kept per call (0 keeps it whole).
     #[arg(long, env = "XABRAW_MAX_TOOL_BYTES", default_value_t = tools::MAX_OUTPUT, global = true)]
     max_tool_bytes: usize,
-    #[arg(long, env = "XABRAW_MAX_TOKENS", default_value = "2048", global = true)]
+    #[arg(long, env = "XABRAW_MAX_TOKENS", default_value = "4096", global = true)]
     max_tokens: usize,
     /// Fold the conversation to this many characters before each request (0 keeps it whole).
-    #[arg(long, env = "XABRAW_MAX_CONTEXT_CHARS", default_value = "12000", global = true)]
+    #[arg(
+        long,
+        env = "XABRAW_MAX_CONTEXT_CHARS",
+        default_value = "65536",
+        global = true
+    )]
     max_context_chars: usize,
     #[arg(long, env = "XABRAW_NO_STREAM", global = true)]
     no_stream: bool,
@@ -59,7 +83,9 @@ enum Command {
     Run { prompt: Vec<String> },
     /// Print the resolved configuration.
     Config,
-    /// Run one tool locally: tool <read|write|shell> <json-args>
+    /// Print the system prompt (resolved temp dir, --system extras included) and exit.
+    Prompt,
+    /// Run one tool locally: tool <shell> <json-args>
     Tool { name: String, args: String },
 }
 
@@ -109,9 +135,11 @@ fn fold(messages: &mut Vec<Value>, max_chars: usize) {
         tail.remove(0);
     }
     let dropped = messages.len() - tail.len() - 1;
-    let notice = (dropped > 0)
-        .then(|| format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]"))
-        .unwrap_or_else(|| format!("[context over budget: the newest message alone is {total} > {max_chars} chars]"));
+    let notice = if dropped > 0 {
+        format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]")
+    } else {
+        format!("[context over budget: the newest message alone is {total} > {max_chars} chars]")
+    };
     eprintln!("{}", notice.dimmed());
     *messages = system
         .into_iter()
@@ -144,7 +172,10 @@ async fn turn(
             ..
         } = ep.completion(messages, &definitions, stream).await?;
         if truncated {
-            eprintln!("{}", "[answer hit --max-tokens; raise it for long output]".yellow());
+            eprintln!(
+                "{}",
+                "[answer hit --max-tokens; raise it for long output]".yellow()
+            );
         }
         if interrupted {
             eprintln!("{}", "[generation interrupted]".red());
@@ -183,9 +214,12 @@ async fn turn(
             }
         }
         for call in &calls {
-            eprintln!("{}", format!("tool {} {}", call.name, tools::echo(&call.args)).yellow());
+            eprintln!(
+                "{}",
+                format!("[tool] {} {}", call.name, tools::echo(&call.args)).yellow()
+            );
             let output = tools::exec(&call.name, &call.args, max_bytes).await;
-            eprintln!("{}", tools::echo(&output).dimmed());
+            eprintln!("{}", format!("[tool→] {}", tools::echo(&output)).dimmed());
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -222,6 +256,7 @@ async fn repl(
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
+                eprintln!("{}", format!("[user] {line}").green());
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, rounds, max_chars, max_bytes, stream).await?;
             }
@@ -266,6 +301,7 @@ async fn run() -> Result<()> {
                 "auth": { "bearer": cli.api_key.is_some(), "basic": cli.user.is_some() && cli.pass.is_some() },
                 "temp_dir": temp,
                 "history": history,
+                "temp_chars": std::fs::read(temp.join("turn_001.txt")).map(|t| t.len()).unwrap_or(0),
                 "stream": stream,
                 "max_tool_rounds": cli.max_tool_rounds,
                 "max_tool_bytes": cli.max_tool_bytes,
@@ -275,13 +311,16 @@ async fn run() -> Result<()> {
                 "cwd": std::env::current_dir()?,
             }))?
         ),
+        Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)),
         Some(Command::Tool { name, args }) => {
             println!("{}", tools::exec(&name, &args, cli.max_tool_bytes).await);
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
+            let text = prompt.join(" ");
+            eprintln!("{}", format!("[user] {text}").green());
             let mut messages = vec![
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
-                json!({ "role": "user", "content": prompt.join(" ") }),
+                json!({ "role": "user", "content": text }),
             ];
             turn(
                 &ep,
@@ -293,16 +332,18 @@ async fn run() -> Result<()> {
             )
             .await?;
         }
-        _ => repl(
-            &ep,
-            &history,
-            cli.max_tool_rounds,
-            cli.max_context_chars,
-            cli.max_tool_bytes,
-            stream,
-            &system_prompt(&cli.system, &temp),
-        )
-        .await?,
+        _ => {
+            repl(
+                &ep,
+                &history,
+                cli.max_tool_rounds,
+                cli.max_context_chars,
+                cli.max_tool_bytes,
+                stream,
+                &system_prompt(&cli.system, &temp),
+            )
+            .await?
+        }
     }
     std::io::stdout().flush().ok();
     Ok(())

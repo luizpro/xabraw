@@ -16,9 +16,13 @@ cargo install --path .
 ```
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
-xabraw config               # resolved configuration
+xabraw config               # resolved configuration, as JSON
+xabraw prompt               # the resolved system prompt
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
+
+The REPL understands three lines of its own: `/help`, `/reset` (drops the
+conversation, keeps the system prompt) and `/exit`. Every other line is a turn.
 
 Every flag is also readable from the environment (clap `env` support):
 
@@ -31,24 +35,24 @@ Every flag is also readable from the environment (clap `env` support):
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/xabraw/temp` |
 | `--history` | `XABRAW_HISTORY` | `$HOME/xabraw/history` |
-| `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `8` |
-| `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `8000` (`0` = keep whole output) |
-| `--max-tokens` | `XABRAW_MAX_TOKENS` | `2048` |
-| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `12000` (`0` = no folding) |
+| `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `32` |
+| `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
+| `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
+| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `65536` (`0` = no folding) |
 | `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
 
 ## Tools
 
-Only three, advertised to the model as functions:
+Only one, advertised to the model as a function:
 
-- `read` — `{"path"}` returns a file's text. Binary files are refused with a
-  hint to use `shell` with a unix tool (`strings`, `od`, `file`, …), so raw
-  bytes never enter the context.
-- `write` — `{"path", "content"}` writes a file, creating parent directories.
-  A missing `content` is an error; it never writes an empty file by accident.
 - `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status.
 
-Tool output is clipped at `--max-tool-bytes` (8000 by default). Malformed JSON
+There is no dedicated read or write tool on purpose: `cat`, `sed -n`, `grep`
+cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no
+duplication, and binary files can only reach the context through a unix tool
+(`file`, `strings`, `od`, `wc -c`) rather than a raw dump.
+
+Tool output is clipped at `--max-tool-bytes` (16384 by default). Malformed JSON
 arguments come back to the model as an error naming the tool and the parse
 failure, instead of being silently read as an empty object.
 
@@ -60,27 +64,31 @@ per token**; prose is closer to 4, numbered output closer to 1.3):
 
 | knob | default | why |
 | --- | --- | --- |
-| `--max-context-chars` | `12000` | ≈ 4800 prompt tokens at 2.5 chars/token — fits an 8k context with room to answer |
-| `--max-tokens` | `2048` | bounds one answer (thinking included); long dumps need it raised |
-| `--max-tool-bytes` | `8000` | ≈ 3200 tokens per tool result, so one `read` cannot eat the whole context |
-| `--max-tool-rounds` | `8` | enough for read → shell → write chains, stops runaway loops |
+| `--max-context-chars` | `65536` | ≈ 26k prompt tokens at 2.5 chars/token — fits a 32k context, trivial on larger servers |
+| `--max-tokens` | `4096` | bounds one answer (thinking included); long dumps need it raised |
+| `--max-tool-bytes` | `16384` | ≈ 6.5k tokens per tool result, so a `cat` keeps whole small source files |
+| `--max-tool-rounds` | `32` | room for long shell chains, stops runaway loops |
 
-Prompt + answer budget is then ≈ 6900 tokens, safe on an 8k-context server. Raise
-both numbers together for a 16k/32k context, e.g.
-`XABRAW_MAX_CONTEXT_CHARS=40000 XABRAW_MAX_TOKENS=4096`. Set either to `0` to
-remove that cap (`--max-tokens` is always sent; `0` is not a valid value there,
-use a large number).
+Prompt + answer budget is then ≈ 30k tokens, safe on a 32k-context server and
+small on this instance's 262k one. Lower both numbers together for smaller
+contexts, e.g. `XABRAW_MAX_CONTEXT_CHARS=12000 XABRAW_MAX_TOKENS=2048`. Set
+either to `0` to remove that cap (`--max-tokens` is always sent; `0` is not a
+valid value there, use a large number).
 
 ## Behavior
 
+- **Traffic is color-coded and labeled.** User input prints as a green
+  `[user]` line, reasoning streams behind a magenta `think:` label, the answer
+  prints in cyan behind `model:`, tool calls go to stderr in yellow as
+  `[tool] name {args}` and their results dimmed as `[tool→]`. Answer text goes
+  to stdout and tool noise to stderr, so `xabraw run … > note.md` captures just
+  the answer.
 - **Thinking is shown.** Reasoning deltas (`reasoning`, `reasoning_content` or
   `thinking` in the stream, and the same keys in a non-streaming message) print
-  live behind a dimmed `thinking: ` prefix, ahead of the answer, so a model
+  live behind the magenta `think:` prefix, ahead of the answer, so a model
   that thinks for a minute never looks hung.
-- **Tool traffic is visible.** Each call (`tool shell {"command":…}`) and each
-  result go to stderr, clipped to 600 bytes with a `[+N bytes]` tail. Answer
-  text goes to stdout and tool noise to stderr, so `xabraw run … > note.md`
-  captures just the answer.
+- **Tool traffic is visible.** Each call and each result go to stderr, clipped
+  to 600 bytes with a `[+N bytes]` tail.
 - **Ctrl+C interrupts generation.** While the answer streams, `SIGINT` stops
   the stream, prints `[generation interrupted]`, keeps the partial answer in
   the conversation and leaves the process to exit cleanly (status 0). At the
@@ -92,7 +100,7 @@ use a large number).
   prints `[answer hit --max-tokens; raise it for long output]`; if the newest
   message alone is bigger than `--max-context-chars`, it prints
   `[context over budget: …]` instead of folding silently.
-- **Context folding.** `--max-context-chars` (default `12000`) folds the
+- **Context folding.** `--max-context-chars` (default `65536`) folds the
   conversation before each request: the system prompt and the newest message are
   always kept, older messages are dropped from the middle, leading orphan `tool`
   messages are removed, and a `[context folded: N …]` notice is printed. `0`
@@ -106,6 +114,8 @@ use a large number).
   `awk`, `grep`, `rg`, `jq`, `find`, `xargs`, `sort`, `wc`, `git`, `curl`, …)
   over interpreted languages (`python`, `node`, `perl`, `ruby`, …) for
   intermediate tasks, and to compose small unix pipelines instead of scripts.
+  `shell` is the only tool: no separate read/write, since `cat`, `sed`, `grep`
+  and `tee` already do that job.
 
 ## Dependencies
 

@@ -1,39 +1,12 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::process::Command;
 
-pub const NAMES: [&str; 3] = ["read", "write", "shell"];
+pub const NAMES: [&str; 1] = ["shell"];
 
-pub const MAX_OUTPUT: usize = 8_000;
+pub const MAX_OUTPUT: usize = 16_384;
 
 pub fn definitions() -> Value {
     json!([
-        {
-            "type": "function",
-            "function": {
-                "name": "read",
-                "description": "Read a file and return its text content.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "path": { "type": "string", "description": "File path to read." } },
-                    "required": ["path"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "write",
-                "description": "Write text content to a file, creating parent directories.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string", "description": "File path to write." },
-                        "content": { "type": "string", "description": "Full file content." }
-                    },
-                    "required": ["path", "content"]
-                }
-            }
-        },
         {
             "type": "function",
             "function": {
@@ -52,13 +25,13 @@ pub fn definitions() -> Value {
 pub async fn exec(name: &str, raw_args: &str, max_bytes: usize) -> String {
     let args = match serde_json::from_str::<Value>(raw_args) {
         Ok(args) => args,
-        Err(err) => return format!(
-            "error: {name} got invalid JSON arguments ({err}); pass an object, e.g. {{\"path\":\"x\"}}"
-        ),
+        Err(err) => {
+            return format!(
+                "error: {name} got invalid JSON arguments ({err}); pass an object, e.g. {{\"command\":\"ls\"}}"
+            );
+        }
     };
     match name {
-        "read" => read(&args, max_bytes),
-        "write" => write(&args),
         "shell" => shell(&args, max_bytes).await,
         other => format!("error: unknown tool `{other}`"),
     }
@@ -73,50 +46,6 @@ pub fn echo(text: &str) -> String {
     } else {
         text.into()
     }
-}
-
-fn read(args: &Value, max_bytes: usize) -> String {
-    args.get("path")
-        .and_then(Value::as_str)
-        .map(std::path::Path::new)
-        .map_or("error: read needs a `path`".into(), |path| {
-            std::fs::read(path)
-                .map(|bytes| {
-                    String::from_utf8(bytes).map_or_else(
-                        |err| {
-                            let bytes = err.into_bytes();
-                            format!(
-                                "error: {} is not text ({} bytes, binary): pass the path to shell and use a unix tool (`strings`, `file`, `wc -c`, `od -c`, `fd -e`)",
-                                path.display(),
-                                bytes.len()
-                            )
-                        },
-                        move |text| clipped(text, max_bytes),
-                    )
-                })
-                .unwrap_or_else(|e| format!("error: read {}: {e}", path.display()))
-        })
-}
-
-fn write(args: &Value) -> String {
-    let Some(path) = args.get("path").and_then(Value::as_str).map(std::path::Path::new) else {
-        return "error: write needs a `path`".into();
-    };
-    let Some(content) = args.get("content").and_then(Value::as_str) else {
-        return format!(
-            "error: write needs a string `content`; refusing to write {} with an unspecified body",
-            path.display()
-        );
-    };
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .inspect(|dir| {
-            std::fs::create_dir_all(dir).ok();
-        });
-    std::fs::write(path, content).map_or_else(
-        |e| format!("error: write {}: {e}", path.display()),
-        |_| format!("wrote {} bytes to {}", content.len(), path.display()),
-    )
 }
 
 async fn shell(args: &Value, max_bytes: usize) -> String {

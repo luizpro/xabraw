@@ -1,4 +1,6 @@
 mod client;
+mod editor;
+mod editor_helper;
 mod prompt;
 mod tools;
 
@@ -7,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
@@ -114,55 +115,52 @@ fn system_prompt(extra: &[String], temp: &Path) -> String {
         .fold(base, |acc, line| format!("{acc}\n{line}"))
 }
 
-fn fold(messages: &mut Vec<Value>, max_chars: usize) {
+/// Compact the middle of the conversation when it nears the char budget.
+/// The result is always three parts: the original first message (byte for
+/// byte), one summary standing in for everything between it and the newest
+/// user request, and the newest user request onward (kept verbatim, so tool
+/// results of the current turn survive). The summary is extremely compacted;
+/// only the cached head prefix is preserved between compactions.
+fn compact(messages: &mut Vec<Value>, max_chars: usize) {
     let size = |message: &Value| message.to_string().len();
     let total = messages.iter().map(size).sum::<usize>();
-    let folded = max_chars > 0 && total > max_chars;
-    if !folded {
+    if max_chars == 0 || total <= max_chars || messages.len() < 3 {
         return;
     }
-    let system = messages
-        .iter()
-        .find(|message| message.get("role").and_then(Value::as_str) == Some("system"))
-        .cloned();
-    let budget = max_chars.saturating_sub(system.as_ref().map(size).unwrap_or(0));
-    let mut tail = messages
-        .iter()
-        .rev()
-        .skip(1)
-        .scan(0usize, |used, message| {
-            let size = size(message);
-            (*used + size < budget).then(|| {
-                *used += size;
-                message.clone()
-            })
-        })
-        .collect::<Vec<_>>();
-    tail.reverse();
-    while tail
-        .first()
-        .is_some_and(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
-    {
-        tail.remove(0);
-    }
-    let dropped = messages.len() - tail.len() - 1;
-    let notice = if dropped > 0 {
-        format!("[context folded: {dropped} earlier messages dropped, {total} > {max_chars} chars]")
-    } else {
-        format!("[context over budget: the newest message alone is {total} > {max_chars} chars]")
+    let is_user = |message: &Value| message.get("role").and_then(Value::as_str) == Some("user");
+    let last_user = match messages.iter().rposition(is_user) {
+        Some(index) => index,
+        None => return,
     };
-    eprintln!("{}", notice.dimmed());
-    *messages = system
-        .into_iter()
-        .chain(std::iter::once(json!({
-            "role": "system",
-            "content": format!("[context folded: {dropped} earlier messages dropped to stay under {max_chars} characters]"),
-        })))
-        .chain(tail)
-        .chain(messages.last().cloned())
-        .collect();
+    if last_user < 2 {
+        eprintln!(
+            "{}",
+            format!("[context over budget: initial prompt plus newest request alone is {total} > {max_chars} chars]").dimmed()
+        );
+        return;
+    }
+    let dropped = last_user - 1;
+    let notice = json!({
+        "role": "system",
+        "content": format!("[context compacted: {dropped} messages between the initial prompt and the newest request dropped to stay near {max_chars} characters]"),
+    });
+    let mut tail = messages[last_user..].to_vec();
+    messages.truncate(1);
+    messages.push(notice);
+    messages.append(&mut tail);
+    let after = messages.iter().map(size).sum::<usize>();
+    if after > max_chars {
+        eprintln!(
+            "{}",
+            format!("[context still over budget: {after} > {max_chars} chars, head plus newest request are kept whole]").dimmed()
+        );
+    } else {
+        eprintln!(
+            "{}",
+            format!("[context compacted: {dropped} middle messages dropped, {total} > {max_chars} chars]").dimmed()
+        );
+    }
 }
-
 async fn turn(
     ep: &Endpoint,
     messages: &mut Vec<Value>,
@@ -174,7 +172,7 @@ async fn turn(
     let definitions = tools::definitions();
     let mut left = rounds;
     loop {
-        fold(messages, max_chars);
+        compact(messages, max_chars);
         let Reply {
             content,
             calls,
@@ -232,7 +230,10 @@ async fn turn(
             for line in output.lines() {
                 eprintln!("{}", line.dimmed());
             }
-            eprintln!("{}", format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit).dimmed());
+            eprintln!(
+                "{}",
+                format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit).dimmed()
+            );
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -247,6 +248,7 @@ async fn turn(
 async fn repl(
     ep: &Endpoint,
     history: &Path,
+    temp: &Path,
     rounds: usize,
     max_chars: usize,
     max_bytes: usize,
@@ -254,11 +256,17 @@ async fn repl(
     username: &str,
     system: &str,
 ) -> Result<()> {
-    let mut editor = DefaultEditor::new()?;
+    let mut editor = editor::line_editor()?;
     editor.load_history(history).ok();
     let mut messages = vec![json!({ "role": "system", "content": system })];
+    let mut pending: Option<String> = None;
     loop {
-        match editor.readline(&format!("{} > ", username.cyan())) {
+        let prompt = format!("{} > ", username.cyan());
+        let line = match pending.take() {
+            Some(line) => editor.readline_with_initial(&prompt, (&line, "")),
+            None => editor.readline(&prompt),
+        };
+        match line {
             Ok(line) if line.trim().is_empty() => continue,
             Ok(line) if line.trim() == "/exit" => break,
             Ok(line) if line.trim() == "/reset" => {
@@ -266,7 +274,11 @@ async fn repl(
                 println!("{}", "conversation reset".dimmed());
             }
             Ok(line) if line.trim() == "/help" => {
-                println!("/help  /reset  /exit\nhistory: {}", history.display());
+                println!(
+                    "/help  /reset  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                    editor::editor_command().0.to_string_lossy(),
+                    history.display()
+                );
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
@@ -274,7 +286,14 @@ async fn repl(
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, rounds, max_chars, max_bytes, stream).await?;
             }
-            Err(ReadlineError::Interrupted) | Err(ReadlineError::Eof) => break,
+            Err(ReadlineError::Interrupted) => match editor::take_requests().pop() {
+                Some(editor::Request::Quit) => break,
+                Some(editor::Request::Edit(line)) => {
+                    pending = edit_line(temp, line).await?;
+                }
+                None => break,
+            },
+            Err(ReadlineError::Eof) => break,
             Err(err) => eprintln!("{}", format!("{err}").red()),
         }
     }
@@ -282,6 +301,42 @@ async fn repl(
     Ok(())
 }
 
+/// Run helix on the current line in a temp file; hand the buffer back.
+///
+/// The editor blocks the thread (it owns the terminal), so it runs on a
+/// blocking task while the async runtime keeps going.
+async fn edit_line(temp: &Path, line: String) -> Result<Option<String>> {
+    let (program, args) = editor::editor_command();
+    let path = editor::temp_file(temp);
+    if let Err(err) = std::fs::write(&path, format!("{line}\n")) {
+        eprintln!(
+            "{}",
+            format!("cannot write {}: {err}", path.display()).red()
+        );
+        return Ok(None);
+    }
+    let (program2, args2, path2) = (program.clone(), args.clone(), path.clone());
+    let edited = tokio::task::spawn_blocking(move || editor::run_editor(&program2, &args2, &path2))
+        .await
+        .ok()
+        .flatten();
+    std::fs::remove_file(&path).ok();
+    match edited {
+        Some(text) => Ok(Some(text.trim_end_matches(['\n', '\r']).to_string())),
+        None => {
+            eprintln!(
+                "{}",
+                format!(
+                    "{} did not produce {}",
+                    program.to_string_lossy(),
+                    path.display()
+                )
+                .red()
+            );
+            Ok(None)
+        }
+    }
+}
 #[tokio::main]
 async fn main() {
     if let Err(err) = run().await {
@@ -351,6 +406,7 @@ async fn run() -> Result<()> {
             repl(
                 &ep,
                 &history,
+                &temp,
                 cli.max_tool_rounds,
                 cli.max_context_chars,
                 cli.max_tool_bytes,

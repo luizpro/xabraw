@@ -24,6 +24,9 @@ xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 The prompt shows the username: `username >`.
 The REPL understands three lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt) and `/exit`. Every other line is a turn.
+`Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
+default) in a temp file and re-loads the edited text into the prompt; `Ctrl-Q`
+leaves the REPL.
 
 Every flag is also readable from the environment (clap `env` support):
 
@@ -40,7 +43,7 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `32` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
-| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `65536` (`0` = no folding) |
+| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `65536` (`0` = no compaction) |
 | `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
 
 ## Tools
@@ -83,7 +86,8 @@ valid value there, use a large number).
   behind a magenta `think:` label, the answer
   prints in cyan behind the model name (`swift-1.5-iq3_s: `), tool calls go to
   stderr in yellow as `$ command` and their output dimmed underneath, with the
-  elapsed time in dimmed `(0.42s)` after the last line. Answer text goes to
+  elapsed time and exit status in dimmed `(0.42s, exit 0)` after the last line.
+  A silent model prints `[empty output]`. Answer text goes to
   stdout and tool noise to stderr, so `xabraw run … > note.md` captures just
   the answer.
 - **Thinking is shown.** Reasoning deltas (`reasoning`, `reasoning_content` or
@@ -92,23 +96,24 @@ valid value there, use a large number).
   that thinks for a minute never looks hung.
 - **Tool traffic is visible.** Each call echoes as `$ command` on stderr (the
   `command` argument, never the JSON), the whole result follows dimmed, clipped
-  to `--max-tool-bytes`, and a `(N.NNs)` timing line closes the call.
+  to `--max-tool-bytes`, and an `(Ns, exit N)` line closes the call.
 - **Ctrl+C interrupts generation.** While the answer streams, `SIGINT` stops
   the stream, prints `[generation interrupted]`, keeps the partial answer in
   the conversation and leaves the process to exit cleanly (status 0). At the
-  prompt, Ctrl+C ends the REPL.
+  prompt, Ctrl+C or Ctrl-Q leaves the REPL.
 - **Tool rounds are bounded, not fatal.** When `--max-tool-rounds` runs out, the
   run prints `[tool round limit reached]`, answers the pending calls with that
   notice and returns to the prompt (status 0) instead of dying.
 - **Truncation is announced.** If an answer stops at `--max-tokens` the run
-  prints `[answer hit --max-tokens; raise it for long output]`; if the newest
-  message alone is bigger than `--max-context-chars`, it prints
-  `[context over budget: …]` instead of folding silently.
-- **Context folding.** `--max-context-chars` (default `65536`) folds the
-  conversation before each request: the system prompt and the newest message are
-  always kept, older messages are dropped from the middle, leading orphan `tool`
-  messages are removed, and a `[context folded: N …]` notice is printed. `0`
-  keeps the whole conversation.
+  prints `[answer hit --max-tokens; raise it for long output]`; if the head and
+  the newest request alone still exceed `--max-context-chars`, it prints
+  `[context over budget: …]` instead of compacting silently.
+- **Context compaction.** `--max-context-chars` (default `65536`) compacts the
+  conversation before each request when it nears the budget: the initial system
+  prompt and the newest user request onward are kept verbatim (so the current
+  turn's tool results survive), everything between them is dropped and replaced
+  by a one-line `[context compacted: N …]` notice. `0` keeps the whole
+  conversation.
 - **History.** The REPL persists its history with rustyline in
   `$HOME/xabraw/history`, and reloads it on start.
 - **Temp files.** `$HOME/xabraw/temp` is created at startup and named in the
@@ -124,5 +129,5 @@ valid value there, use a large number).
 ## Dependencies
 
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
-SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history), `colored`
+SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor keys), `colored`
 (output), `serde`/`serde_json` (payloads), `dirs` (home directory).

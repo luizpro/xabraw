@@ -95,17 +95,35 @@ enum Command {
 
 fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
-        .or_else(|| dirs::home_dir().map(|home| home.join("xabraw").join(sub)))
+        .or_else(|| {
+            let home = dirs::home_dir()?;
+            Some(dirs::config_dir().unwrap_or_else(|| home.clone()).join("xabraw").join(sub))
+        })
         .ok_or_else(|| format!("no --{sub} given and HOME is not set").into())
 }
 
+/// Write `path` with `content` when it does not exist yet, so the user can
+/// audit and edit the prompts. Existing files are never touched.
+fn ensure_file(path: &Path, content: &str) -> Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, content)?;
+    Ok(())
+}
 
-fn system_prompt(extra: &[String], temp: &Path) -> String {
-    let base = prompt::system(temp);
-    extra
+/// The system prompt: the file in the config dir if present (the user may
+/// have edited it), the bundled template otherwise, plus `--system` extras.
+fn system_prompt(extra: &[String], temp: &Path) -> Result<String> {
+    let path = xabraw_path("system_prompt.txt", &None)?;
+    let base = std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::system(temp));
+    Ok(extra
         .iter()
         .filter(|line| !line.trim().is_empty())
-        .fold(base, |acc, line| format!("{acc}\n{line}"))
+        .fold(base, |acc, line| format!("{acc}\n{line}")))
 }
 
 /// Compact the middle of the conversation when it nears the char budget.
@@ -162,11 +180,7 @@ struct TurnConfig {
     stream: bool,
 }
 
-async fn turn(
-    ep: &Endpoint,
-    messages: &mut Vec<Value>,
-    cfg: &TurnConfig,
-) -> Result<()> {
+async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Result<()> {
     let TurnConfig {
         rounds,
         max_chars,
@@ -280,7 +294,11 @@ async fn repl(
                 compact(&mut messages, cfg.max_chars);
                 println!(
                     "{}",
-                    format!("conversation compacted: {before} > {} messages", messages.len()).dimmed()
+                    format!(
+                        "conversation compacted: {before} > {} messages",
+                        messages.len()
+                    )
+                    .dimmed()
                 );
             }
             Ok(line) if line.trim() == "/help" => {
@@ -359,10 +377,10 @@ async fn run() -> Result<()> {
     let cli = Cli::parse();
     let temp = xabraw_path("temp", &cli.temp_dir)?;
     std::fs::create_dir_all(&temp)?;
-    let history = xabraw_path("history", &cli.history)?;
-    history
-        .parent()
-        .map(|dir| std::fs::create_dir_all(dir).ok());
+    let history = xabraw_path("prompt_history.txt", &cli.history)?;
+    ensure_file(&history, "")?;
+    ensure_file(&xabraw_path("system_prompt.txt", &None)?, &prompt::system(&temp))?;
+    ensure_file(&xabraw_path("compaction_prompt.txt", &None)?, &prompt::compaction(&temp))?;
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,
@@ -396,7 +414,7 @@ async fn run() -> Result<()> {
                 "cwd": std::env::current_dir()?,
             }))?
         ),
-        Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)),
+        Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)?),
         Some(Command::Tool { name, args }) => {
             let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes).await;
             println!("{}", output);
@@ -405,11 +423,10 @@ async fn run() -> Result<()> {
             let text = prompt.join(" ");
 
             let mut messages = vec![
-                json!({ "role": "system", "content": system_prompt(&cli.system, &temp) }),
+                json!({ "role": "system", "content": system_prompt(&cli.system, &temp)? }),
                 json!({ "role": "user", "content": text }),
             ];
-            turn(&ep, &mut messages, &cfg)
-                .await?;
+            turn(&ep, &mut messages, &cfg).await?;
         }
         _ => {
             repl(
@@ -418,7 +435,7 @@ async fn run() -> Result<()> {
                 &temp,
                 &cfg,
                 &cli.user,
-                &system_prompt(&cli.system, &temp),
+                &system_prompt(&cli.system, &temp)?,
             )
             .await?
         }

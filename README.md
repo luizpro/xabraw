@@ -7,6 +7,28 @@ A minimalist agent harness: a CLI that talks to any OpenAI-compatible
 `chat/completions` endpoint, built for local models. It keeps the loop small —
 stream the answer, run the tools, feed the results back, repeat.
 
+## Motivation and philosophy
+
+A harness is power, in the political sense of the word. Whoever sits behind
+the terminal controls what the model reads, what it hides, what it pushes.
+So the harness has to stay small enough for you to audit that with your own
+eyes.
+
+It is meant to be self-contained: no MCPs, no skills. An MCP is, at the end
+of the day, just a remote toolcall with a layer of bureaucracy on top. If you
+want an integration, drop an executable on your PATH and that's it.
+
+This tool exists because none of the paid or open-source options out there
+let you interact properly with a terminal text editor. Write a prompt, stop,
+edit it the way you know how to edit, and only then send it. That's what
+Ctrl+E does here: throws the line at $EDITOR and reloads whatever you wrote.
+Sounds like a detail; it is the detail.
+
+And it's a tool for people who care about the process. That's why the default
+is unix tools and pipes, why the whole thinking is in your face as it
+happens, and why there will never be a toolcall other than shell. One. The
+rest, unix already solves.
+
 ## Build
 
 ```

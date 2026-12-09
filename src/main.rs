@@ -38,11 +38,13 @@ struct Cli {
     model: String,
     #[arg(long, env = "XABRAW_API_KEY", global = true)]
     api_key: Option<String>,
+    /// Username shown in the REPL prompt (`username >`). Falls back to $USER, then "user".
+    #[arg(long, env = "XABRAW_USERNAME", global = true)]
+    username: Option<String>,
     #[arg(long, env = "XABRAW_USER", global = true)]
     user: Option<String>,
     #[arg(long, env = "XABRAW_PASS", global = true)]
     pass: Option<String>,
-    /// Extra instructions appended to the harness system prompt.
     #[arg(long, env = "XABRAW_SYSTEM", num_args = 1, global = true)]
     system: Vec<String>,
     #[arg(long, env = "XABRAW_TEMP_DIR", global = true)]
@@ -93,6 +95,15 @@ fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
         .or_else(|| dirs::home_dir().map(|home| home.join("xabraw").join(sub)))
         .ok_or_else(|| format!("no --{sub} given and HOME is not set").into())
+}
+
+/// REPL prompt name: --username, else $USER, else "user".
+fn resolved_username(cli: &Cli) -> String {
+    cli.username
+        .clone()
+        .or_else(|| std::env::var("USER").ok())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "user".into())
 }
 
 fn system_prompt(extra: &[String], temp: &Path) -> String {
@@ -214,12 +225,14 @@ async fn turn(
             }
         }
         for call in &calls {
-            eprintln!(
-                "{}",
-                format!("[tool] {} {}", call.name, tools::echo(&call.args)).yellow()
-            );
+            let start = std::time::Instant::now();
+            eprintln!("{}", format!("$ {}", tools::command(&call.args)).yellow());
             let output = tools::exec(&call.name, &call.args, max_bytes).await;
-            eprintln!("{}", format!("[tool→] {}", tools::echo(&output)).dimmed());
+            let elapsed = start.elapsed();
+            for line in output.lines() {
+                eprintln!("{}", line.dimmed());
+            }
+            eprintln!("{}", format!("({:.2}s)", elapsed.as_secs_f64()).dimmed());
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -238,13 +251,14 @@ async fn repl(
     max_chars: usize,
     max_bytes: usize,
     stream: bool,
+    username: &str,
     system: &str,
 ) -> Result<()> {
     let mut editor = DefaultEditor::new()?;
     editor.load_history(history).ok();
     let mut messages = vec![json!({ "role": "system", "content": system })];
     loop {
-        match editor.readline(&format!("{} {} ", "xabraw".cyan(), "›".cyan())) {
+        match editor.readline(&format!("{} > ", username.cyan())) {
             Ok(line) if line.trim().is_empty() => continue,
             Ok(line) if line.trim() == "/exit" => break,
             Ok(line) if line.trim() == "/reset" => {
@@ -340,6 +354,7 @@ async fn run() -> Result<()> {
                 cli.max_context_chars,
                 cli.max_tool_bytes,
                 stream,
+                &resolved_username(&cli),
                 &system_prompt(&cli.system, &temp),
             )
             .await?

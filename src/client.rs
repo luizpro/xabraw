@@ -80,6 +80,11 @@ impl Endpoint {
         }
     }
 
+    /// Label printed above model output: the real model name.
+    fn model_label(&self) -> String {
+        format!("{}: ", self.model)
+    }
+
     fn request(&self, body: &Value) -> RequestBuilder {
         let mut rb = self.http.post(&self.url).json(body);
         if let Some(key) = &self.api_key {
@@ -168,7 +173,7 @@ impl Endpoint {
         if !reasoning.is_empty() {
             self.section.show(&reasoning, "think: ", Color::Magenta);
         }
-        self.section.show(&content, "model: ", Color::Cyan);
+        self.section.show(&content, &self.model_label(), Color::Cyan);
         println!();
         std::io::stdout().flush().ok();
         Ok(Reply {
@@ -205,7 +210,7 @@ impl Endpoint {
                 chunk = future => match chunk? {
                     Some(bytes) => {
                         buf.push_str(&String::from_utf8_lossy(&bytes));
-                        drain(&mut buf, &mut reply, &self.section)?;
+                        drain(&mut buf, &mut reply, &self.section, &self.model_label())?;
                     }
                     None => break,
                 },
@@ -221,7 +226,7 @@ impl Endpoint {
     }
 }
 
-fn drain(buf: &mut String, reply: &mut Reply, section: &Section) -> Result<()> {
+fn drain(buf: &mut String, reply: &mut Reply, section: &Section, model_label: &str) -> Result<()> {
     while let Some(pos) = buf.find('\n') {
         let line = buf[..pos].trim_end_matches('\r').to_string();
         buf.drain(..=pos);
@@ -244,7 +249,7 @@ fn drain(buf: &mut String, reply: &mut Reply, section: &Section) -> Result<()> {
         }
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {
-            section.show(text, "model: ", Color::Cyan);
+            section.show(text, model_label, Color::Cyan);
             reply.content.push_str(text);
         }
         if let Some(text) = delta.and_then(reasoning_of) {

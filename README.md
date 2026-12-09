@@ -21,6 +21,7 @@ xabraw prompt               # the resolved system prompt
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
+The prompt shows the username: `username >`.
 The REPL understands three lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt) and `/exit`. Every other line is a turn.
 
@@ -32,6 +33,7 @@ Every flag is also readable from the environment (clap `env` support):
 | `--model` | `XABRAW_MODEL` | `swift-1.5-iq3_s` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--user` / `--pass` | `XABRAW_USER` / `XABRAW_PASS` | basic auth, off unless both are set |
+| `--username` | `XABRAW_USERNAME` | REPL prompt name (`username >`); falls back to `$USER`, then `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/xabraw/temp` |
 | `--history` | `XABRAW_HISTORY` | `$HOME/xabraw/history` |
@@ -79,16 +81,18 @@ valid value there, use a large number).
 
 - **Traffic is color-coded and labeled.** User input prints as a green
   `[user]` line, reasoning streams behind a magenta `think:` label, the answer
-  prints in cyan behind `model:`, tool calls go to stderr in yellow as
-  `[tool] name {args}` and their results dimmed as `[tool→]`. Answer text goes
-  to stdout and tool noise to stderr, so `xabraw run … > note.md` captures just
+  prints in cyan behind the model name (`swift-1.5-iq3_s: `), tool calls go to
+  stderr in yellow as `$ command` and their output dimmed underneath, with the
+  elapsed time in dimmed `(0.42s)` after the last line. Answer text goes to
+  stdout and tool noise to stderr, so `xabraw run … > note.md` captures just
   the answer.
 - **Thinking is shown.** Reasoning deltas (`reasoning`, `reasoning_content` or
   `thinking` in the stream, and the same keys in a non-streaming message) print
   live behind the magenta `think:` prefix, ahead of the answer, so a model
   that thinks for a minute never looks hung.
-- **Tool traffic is visible.** Each call and each result go to stderr, clipped
-  to 600 bytes with a `[+N bytes]` tail.
+- **Tool traffic is visible.** Each call echoes as `$ command` on stderr (the
+  `command` argument, never the JSON), the whole result follows dimmed, clipped
+  to `--max-tool-bytes`, and a `(N.NNs)` timing line closes the call.
 - **Ctrl+C interrupts generation.** While the answer streams, `SIGINT` stops
   the stream, prints `[generation interrupted]`, keeps the partial answer in
   the conversation and leaves the process to exit cleanly (status 0). At the

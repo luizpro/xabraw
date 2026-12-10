@@ -60,13 +60,16 @@ cargo install --path .
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
 xabraw config               # resolved configuration, as JSON
+xabraw cleanup              # delete every temp file left in the temp dir
 xabraw prompt               # the resolved system prompt
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
 The prompt shows the username: `username >`.
-The REPL understands three lines of its own: `/help`, `/reset` (drops the
-conversation, keeps the system prompt) and `/exit`. Every other line is a turn.
+The REPL understands four lines of its own: `/help`, `/reset` (drops the
+conversation, keeps the system prompt), `/compact` (asks the model for a
+summary of the middle of the conversation and keeps the system prompt) and
+`/exit`. Every other line is a turn.
 `Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
 default) in a temp file and re-loads the edited text into the prompt; `Ctrl-Q`
 leaves the REPL.

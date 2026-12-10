@@ -6,8 +6,8 @@ mod theme;
 mod tools;
 
 use std::io::Write;
-use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use humansize::{format_size, DECIMAL};
 use clap::{Parser, Subcommand};
@@ -161,7 +161,10 @@ fn system_prompt(extra: &[String], temp: &Path) -> Result<String> {
 
 /// Bytes the request would send: the JSON of every message.
 fn context_size(messages: &[Value]) -> usize {
-    messages.iter().map(|message| message.to_string().len()).sum()
+    messages
+        .iter()
+        .map(|message| message.to_string().len())
+        .sum()
 }
 
 /// The compaction prompt: the file in the config dir if the user edited it,
@@ -192,7 +195,13 @@ async fn summarise(ep: &Endpoint, head: &[Value], middle: &[Value], temp: &Path)
 /// inside a turn.
 /// Compact the conversation. Returns true when messages were actually replaced.
 /// With `force`, the budget check is skipped: `/compact` always summarises.
-async fn compact(ep: &Endpoint, messages: &mut Vec<Value>, max_chars: usize, temp: &Path, force: bool) -> bool {
+async fn compact(
+    ep: &Endpoint,
+    messages: &mut Vec<Value>,
+    max_chars: usize,
+    temp: &Path,
+    force: bool,
+) -> bool {
     let size = |message: &Value| message.to_string().len();
     let total = messages.iter().map(size).sum::<usize>();
     if messages.len() < 3 {
@@ -208,7 +217,10 @@ async fn compact(ep: &Endpoint, messages: &mut Vec<Value>, max_chars: usize, tem
     };
     if last_user < 2 {
         if force {
-            eprintln!("{}", "[nothing to compact: conversation too short]".dimmed());
+            eprintln!(
+                "{}",
+                "[nothing to compact: conversation too short]".dimmed()
+            );
         } else {
             eprintln!(
                 "{}",
@@ -232,7 +244,10 @@ async fn compact(ep: &Endpoint, messages: &mut Vec<Value>, max_chars: usize, tem
     };
     let dropped = middle.len();
     let before = messages.len();
-    let mut compacted = vec![head[0].clone(), json!({ "role": "user", "content": summary })];
+    let mut compacted = vec![
+        head[0].clone(),
+        json!({ "role": "user", "content": summary }),
+    ];
     compacted.append(&mut tail.clone());
     *messages = compacted;
     let after = messages.iter().map(size).sum::<usize>();
@@ -271,7 +286,8 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         temp,
         timeout,
     } = cfg;
-    let (rounds, max_chars, max_bytes, timeout, temp) = (*rounds, *max_chars, *max_bytes, *timeout, temp);
+    let (rounds, max_chars, max_bytes, timeout, temp) =
+        (*rounds, *max_chars, *max_bytes, *timeout, temp);
     let definitions = tools::definitions(timeout);
     let mut left = rounds;
     loop {
@@ -290,7 +306,10 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         theme::note(&ctx);
         theme::close();
         if truncated {
-            eprintln!("{}","[answer hit --max-tokens; raise it for long output]".yellow());
+            eprintln!(
+                "{}",
+                "[answer hit --max-tokens; raise it for long output]".yellow()
+            );
         }
         if interrupted {
             eprintln!("{}", "[generation interrupted]".red());
@@ -330,15 +349,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         }
         for call in &calls {
             let start = Instant::now();
+            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
+            let elapsed = start.elapsed();
             theme::close();
             // The `$` belongs to the input: only the command line carries it.
             theme::write(Voice::Shell, &tools::command(&call.args));
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
-            let elapsed = start.elapsed();
-            // The output follows unlabeled, then the stats on their own line.
             for line in output.lines() {
                 theme::unlabeled(Voice::Shell, line);
             }
@@ -401,7 +419,7 @@ async fn repl(
                             total,
                             context_size(&messages),
                         )
-                    .dimmed()
+                        .dimmed()
                     );
                 } else {
                     println!("{}", "nothing to compact".dimmed());
@@ -537,7 +555,13 @@ async fn run() -> Result<()> {
         ),
         Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)?),
         Some(Command::Tool { name, args }) => {
-            let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes, Duration::from_secs(cli.tool_timeout.max(1))).await;
+            let (output, _) = tools::exec(
+                &name,
+                &args,
+                cli.max_tool_bytes,
+                Duration::from_secs(cli.tool_timeout.max(1)),
+            )
+            .await;
             println!("{}", output);
         }
         Some(Command::Cleanup) => {

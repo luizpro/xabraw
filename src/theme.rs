@@ -141,7 +141,6 @@ pub fn close() {
     with(Printer::close)
 }
 
-
 /// Dim text appended after the current voice's line, without its label.
 pub fn note(text: &str) {
     if text.is_empty() {

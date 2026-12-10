@@ -9,12 +9,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use humansize::{format_size, DECIMAL};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
 use client::Endpoint;
+use awhile::duration::{Format, Round, Unit};
 use theme::{Theme, Voice};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -297,10 +299,9 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             truncated,
             ..
         } = ep.completion(messages, &definitions).await?;
-        theme::close();
         let ctx = format!(
-            " (ctx: {})",
-            humansize::format_size(context_size(messages), humansize::DECIMAL)
+            "({})",
+            format_size(context_size(messages), DECIMAL)
         );
         theme::note(&ctx);
         theme::close();
@@ -351,22 +352,24 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
             let elapsed = start.elapsed();
             theme::close();
+            // The `$` belongs to the input: only the command line carries it.
             theme::write(Voice::Shell, &tools::command(&call.args));
-            theme::close();
-            let mut last = "";
+            // The output starts on its own bare line: the `$` only marks the
+            // command that ran, never what it printed.
+            theme::newline(Voice::Shell);
             for line in output.lines() {
-                theme::write(Voice::Shell, line);
-                last = line;
+                theme::unlabeled(Voice::Shell, line);
             }
             theme::note(&format!(
-                "{}({:.2}s, exit {}, {}/{})",
-                if last.is_empty() { "" } else { " " },
-                elapsed.as_secs_f64(),
+                "({}, exit {}, {}/{})",
+                Format::new()
+                    .smallest(Unit::Millisecond)
+                    .round(Round::Nearest)
+                    .display(elapsed),
                 exit,
                 rounds - left + 1,
                 rounds,
             ));
-            theme::close();
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,

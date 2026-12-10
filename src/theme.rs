@@ -79,6 +79,13 @@ impl Printer {
         text.color(self.theme.color(voice)).to_string()
     }
 
+    /// Print `text` in `voice` on the current line, without touching the
+    /// label nor the line state.
+    fn print(&self, voice: Voice, text: &str) {
+        print!("{}", self.styled(voice, text));
+        let _ = std::io::stdout().flush();
+    }
+
     /// Print `text` in `voice`, opening its line (with the label) when the
     /// voice changed since the last text.
     pub fn write(&self, voice: Voice, text: &str) {
@@ -86,8 +93,18 @@ impl Printer {
             return;
         }
         self.open(voice);
-        print!("{}", self.styled(voice, text));
-        let _ = std::io::stdout().flush();
+        self.print(voice, text);
+    }
+
+    /// Print `text` in `voice` without its label, on the line already open:
+    /// for text that follows the labelled line of the same voice, like the
+    /// output of a tool under its `$ command` input. The label marks the
+    /// command that was run, never its output.
+    pub fn unlabeled(&self, voice: Voice, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.print(voice, text);
     }
 
     /// Start the line of `voice`, printing its label. A voice change first
@@ -111,6 +128,15 @@ impl Printer {
             println!();
             let _ = std::io::stdout().flush();
         }
+    }
+
+    /// End the current line and start a bare one of `voice`, without its
+    /// label: the line then belongs to the text that follows, like the output
+    /// of a tool under its `$ command` input.
+    pub fn newline(&self, voice: Voice) {
+        self.close();
+        *self.open.borrow_mut() = Some(voice);
+        let _ = std::io::stdout().flush();
     }
 }
 
@@ -136,16 +162,34 @@ pub fn write(voice: Voice, text: &str) {
     with(|printer| printer.write(voice, text))
 }
 
-/// Close the current line.
+/// Print `text` in `voice` without its label, on a line of its own when the
+/// voice changed: used for text that follows the labelled line of the same
+/// voice (a tool output under its `$ command` input).
+pub fn unlabeled(voice: Voice, text: &str) {
+    with(|printer| printer.unlabeled(voice, text))
+}
+
+/// End the current line and start a bare one of `voice`: no label, so the line
+/// belongs to the text that follows it (see [`Printer::newline`]).
+pub fn newline(voice: Voice) {
+    with(|printer| printer.newline(voice))
+}
+
+
+/// Close whatever line the printer has open, if any: [`note`] uses this so a
+/// dim note never shares a line with the voice before it.
 pub fn close() {
     with(Printer::close)
 }
 
-/// Dim text appended after the current voice's line, without its label.
+
+/// Dim text on its own line: closes the line the previous voice left open,
+/// so a note never shares a line with another voice.
 pub fn note(text: &str) {
+    close();
     if text.is_empty() {
         return;
     }
-    print!("{}", text.dimmed());
+    println!("{}", text.dimmed());
     let _ = std::io::Write::flush(&mut std::io::stdout());
 }

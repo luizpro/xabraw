@@ -9,12 +9,14 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 
+use humansize::{format_size, DECIMAL};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
 use client::Endpoint;
+use awhile::duration::{Format, Round, Unit};
 use theme::{Theme, Voice};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -281,7 +283,10 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             truncated,
             ..
         } = ep.completion(messages, &definitions).await?;
-        let ctx = format!(" (ctx: {} bytes)", context_size(messages));
+        let ctx = format!(
+            "({})",
+            format_size(context_size(messages), DECIMAL)
+        );
         theme::note(&ctx);
         theme::close();
         if truncated {
@@ -326,23 +331,27 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         for call in &calls {
             let start = Instant::now();
             theme::close();
+            // The `$` belongs to the input: only the command line carries it.
             theme::write(Voice::Shell, &tools::command(&call.args));
-            theme::close();
+            // The output starts on its own bare line: the `$` only marks the
+            // command that ran, never what it printed.
+            theme::newline(Voice::Shell);
             let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
             let elapsed = start.elapsed();
+            // The output follows unlabeled, then the stats on their own line.
             for line in output.lines() {
-                theme::write(Voice::Shell, line);
+                theme::unlabeled(Voice::Shell, line);
             }
-            theme::write(
-                Voice::Shell,
-                &format!(
-                    "({:.2}s, exit {})",
-                    elapsed.as_secs_f64(),
-                    exit,
-                ),
-            );
-            theme::note(&format!("({}/{})", rounds - left + 1, rounds));
-            theme::close();
+            theme::note(&format!(
+                "({}, exit {}, {}/{})",
+                Format::new()
+                    .smallest(Unit::Millisecond)
+                    .round(Round::Nearest)
+                    .display(elapsed),
+                exit,
+                rounds - left + 1,
+                rounds,
+            ));
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,

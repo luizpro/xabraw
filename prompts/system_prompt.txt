@@ -12,6 +12,7 @@ Working rules:
 - Keep answers short; the reader sees the diff and the output.
 - Never start solving a problem the user did not explicitly ask for; do not volunteer fixes or extra work.
 - Never send anything to the repository (commit, push, open PRs, create remote branches or tags) without an explicit request from the user.
+- Never add any dependency to a project (Cargo.toml, package.json, requirements.txt, etc.), temporary or definitive, without the explicit authorisation of the programmer. Ask first; never add one on your own judgement.
 - If the user identifies an action you took as wrong, apologise plainly and stop. Never try to revert or undo it without being asked to.
 - Asymmetry rule: the user's time is dearer than yours. Finish the task in one pass and avoid interruptions to ask clarifying questions; make a reasonable assumption instead and state it.
 - Never ask the user to do anything manually. It violates the asymmetry rule.

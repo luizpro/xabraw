@@ -89,25 +89,6 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
 | `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
 
-## Example config: DeepSeek
-
-Any OpenAI-compatible endpoint works; DeepSeek needs the URL, a model name and
-a bearer token. Put the token in the environment, not on the command line:
-
-```
-export DEEPSEEK_API_KEY=sk-…
-alias xdabraw='XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
-  XABRAW_MODEL=deepseek-chat XABRAW_API_KEY="$DEEPSEEK_API_KEY" xabraw'
-```
-
-`deepseek-chat` is the cheap one; `deepseek-reasoner` thinks before answering,
-which is worth the tokens on hard tasks and not on simple ones.
-
-```
-xdabraw run "read src/tools.rs and list the tools it exposes"
-xdabraw --max-context-chars 200000 --max-tokens 8000   # raise for the reasoner
-```
-
 ## Tools
 
 Only one, advertised to the model as a function:
@@ -203,10 +184,9 @@ valid value there, use a large number).
 
 ## FAQ
 
-**How do I select between models?** Command line arguments, per invocation:
-`xabraw --url … --model … --api-key …`. Every flag also reads from the
-environment, so if you use one provider all the time, alias it in your
-`.bashrc` (see the DeepSeek example above) and stop typing it.
+**How do I select between models?** Just command arguments, per invocation, e.g.
+`xabraw --url https://api.deepseek.com/v1/chat/completions --model deepseek-chat --api-key sk-… "sum this file"`;
+use an alias in your `.bashrc` if you are tired of typing it.
 
 **How do I sandbox it?** Run it as a dedicated unprivileged user — create one,
 drop unnecessary permissions, and launch xabraw from that account. The model

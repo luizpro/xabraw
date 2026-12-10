@@ -16,7 +16,8 @@ use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
 use client::Endpoint;
-use awhile::duration::{Format, Round, Unit};
+use jiff::{fmt::friendly::SpanPrinter, SignedDuration};
+static PRINTER: SpanPrinter = SpanPrinter::new();
 use theme::{Theme, Voice};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -362,10 +363,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             }
             theme::note(&format!(
                 "({}, exit {}, {}/{})",
-                Format::new()
-                    .smallest(Unit::Millisecond)
-                    .round(Round::Nearest)
-                    .display(elapsed),
+                PRINTER.duration_to_string(&SignedDuration::from_millis(elapsed.as_millis().try_into().unwrap_or(i64::MAX))),
                 exit,
                 rounds - left + 1,
                 rounds,

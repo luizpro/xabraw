@@ -29,6 +29,16 @@ is unix tools and pipes, why the whole thinking is in your face as it
 happens, and why there will never be a toolcall other than shell. One. The
 rest, unix already solves.
 
+## Prompts
+
+- [`prompts/system_prompt.txt`](prompts/system_prompt.txt) — default system
+  prompt.
+- [`prompts/compaction_prompt.txt`](prompts/compaction_prompt.txt) — the
+  compaction instruction.
+
+Both are plain text, compiled in with `include_str!` in `src/prompt.rs`, and
+seeded into `$HOME/.config/xabraw/` on first run.
+
 ## Dogfooding
 
 xabraw was used to implement xabraw: this harness, its prompts and this very

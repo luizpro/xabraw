@@ -6,6 +6,7 @@ mod theme;
 mod tools;
 
 use std::io::Write;
+use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -59,7 +60,7 @@ cli! {
     /// Endpoint URL.
     url: String, "url", "XABRAW_URL", default = "http://127.0.0.1:8080/v1/chat/completions";
     /// Model name.
-    model: String, "model", "XABRAW_MODEL", default = "swift-1.5-iq3_s";
+    model: String, "model", "XABRAW_MODEL", default = "Qwen4-35B-A3B-Ultra.strata";
     /// Bearer token.
     api_key: Option<String>, "api-key", "XABRAW_API_KEY";
     /// Username shown in the REPL prompt (`username >`).
@@ -79,13 +80,15 @@ cli! {
     /// Extra system prompt lines.
     system: Vec<String>, "system", "XABRAW_SYSTEM", extra = num_args = 1;
     /// Temp directory.
-    temp_dir: Option<PathBuf>, "temp-dir", "XABRAW_TEMP_DIR";
+    temp_dir: String, "temp-dir", "XABRAW_TEMP_DIR", extra = default_value_t = temp_dir_default();
     /// Prompt history file.
     history: Option<PathBuf>, "history", "XABRAW_HISTORY";
     /// Maximum tool-call rounds per turn.
     max_tool_rounds: usize, "max-tool-rounds", "XABRAW_MAX_TOOL_ROUNDS", default = "512";
     /// Bytes of tool output kept per call (0 keeps it whole).
     max_tool_bytes: usize, "max-tool-bytes", "XABRAW_MAX_TOOL_BYTES", extra = default_value_t = tools::MAX_OUTPUT;
+    /// Seconds a tool call may run before it is killed.
+    tool_timeout: u64, "tool-timeout", "XABRAW_TOOL_TIMEOUT", extra = default_value_t = tools::TOOL_TIMEOUT_SECS;
     /// Maximum completion tokens per request.
     max_tokens: usize, "max-tokens", "XABRAW_MAX_TOKENS", default = "4096";
     /// Fold the conversation to this many characters before each request (0 keeps
@@ -104,8 +107,18 @@ enum Command {
     Prompt,
     /// Run one tool locally: tool <shell> <json-args>
     Tool { name: String, args: String },
+    /// Delete every temp file left in the temp dir.
+    Cleanup,
 }
 
+/// Default temp dir: `$HOME/.xabraw_temp_files`.
+fn temp_dir_default() -> String {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".xabraw_temp_files")
+        .to_string_lossy()
+        .into_owned()
+}
 fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
         .or_else(|| {
@@ -150,6 +163,25 @@ fn system_prompt(extra: &[String], temp: &Path) -> Result<String> {
 /// user request, and the newest user request onward (kept verbatim, so tool
 /// results of the current turn survive). The summary is extremely compacted;
 /// only the cached head prefix is preserved between compactions.
+
+/// Bytes the request would send: the JSON of every message.
+fn context_size(messages: &[Value]) -> usize {
+    messages.iter().map(|message| message.to_string().len()).sum()
+}
+
+/// Byte counts as `Nkb`, `Nmb` (or plain `Nb` when under 1kb).
+fn human_size(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= MB {
+        format!("{:.1}mb", bytes / MB)
+    } else if bytes >= KB {
+        format!("{:.1}kb", bytes / KB)
+    } else {
+        format!("{bytes:.0}b")
+    }
+}
 fn compact(messages: &mut Vec<Value>, max_chars: usize) {
     let size = |message: &Value| message.to_string().len();
     let total = messages.iter().map(size).sum::<usize>();
@@ -195,6 +227,7 @@ struct TurnConfig {
     rounds: usize,
     max_chars: usize,
     max_bytes: usize,
+    timeout: Duration,
 }
 
 async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Result<()> {
@@ -202,9 +235,10 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
         rounds,
         max_chars,
         max_bytes,
+        timeout,
     } = cfg;
-    let (rounds, max_chars, max_bytes) = (*rounds, *max_chars, *max_bytes);
-    let definitions = tools::definitions();
+    let (rounds, max_chars, max_bytes, timeout) = (*rounds, *max_chars, *max_bytes, *timeout);
+    let definitions = tools::definitions(timeout);
     let mut left = rounds;
     loop {
         compact(messages, max_chars);
@@ -215,11 +249,11 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
             truncated,
             ..
         } = ep.completion(messages, &definitions).await?;
+        let ctx = format!(" (ctx: {})", human_size(context_size(messages)));
+        theme::note(&ctx);
+        theme::close();
         if truncated {
-            eprintln!(
-                "{}",
-                "[answer hit --max-tokens; raise it for long output]".yellow()
-            );
+            eprintln!("{}","[answer hit --max-tokens; raise it for long output]".yellow());
         }
         if interrupted {
             eprintln!("{}", "[generation interrupted]".red());
@@ -258,19 +292,24 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
             }
         }
         for call in &calls {
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             theme::close();
             theme::write(Voice::Shell, &tools::command(&call.args));
             theme::close();
-            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes).await;
+            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
             let elapsed = start.elapsed();
             for line in output.lines() {
                 theme::write(Voice::Shell, line);
             }
             theme::write(
                 Voice::Shell,
-                &format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit),
+                &format!(
+                    "({:.2}s, exit {})",
+                    elapsed.as_secs_f64(),
+                    exit,
+                ),
             );
+            theme::note(&format!("({}/{})", rounds - left + 1, rounds));
             theme::close();
             messages.push(json!({
                 "role": "tool",
@@ -406,7 +445,7 @@ async fn run() -> Result<()> {
             shell: "$ ".into(),
         },
     ));
-    let temp = xabraw_path("temp", &cli.temp_dir)?;
+    let temp = PathBuf::from(&cli.temp_dir);
     std::fs::create_dir_all(&temp)?;
     let history = xabraw_path("prompt_history.txt", &cli.history)?;
     ensure_file(&history, "")?;
@@ -429,6 +468,7 @@ async fn run() -> Result<()> {
         rounds: cli.max_tool_rounds,
         max_chars: cli.max_context_chars,
         max_bytes: cli.max_tool_bytes,
+        timeout: Duration::from_secs(cli.tool_timeout.max(1)),
     };
     match cli.command {
         Some(Command::Config) => println!(
@@ -441,6 +481,7 @@ async fn run() -> Result<()> {
                 "history": history,
                 "max_tool_rounds": cli.max_tool_rounds,
                 "max_tool_bytes": cli.max_tool_bytes,
+                "tool_timeout_secs": cli.tool_timeout,
                 "max_tokens": cli.max_tokens,
                 "max_context_chars": cli.max_context_chars,
                 "tools": tools::NAMES,
@@ -449,8 +490,21 @@ async fn run() -> Result<()> {
         ),
         Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)?),
         Some(Command::Tool { name, args }) => {
-            let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes).await;
+            let (output, _) = tools::exec(&name, &args, cli.max_tool_bytes, Duration::from_secs(cli.tool_timeout.max(1))).await;
             println!("{}", output);
+        }
+        Some(Command::Cleanup) => {
+            let mut removed = 0usize;
+            if temp.is_dir() {
+                for entry in std::fs::read_dir(&temp)? {
+                    let path = entry?.path();
+                    if path.is_file() {
+                        std::fs::remove_file(&path)?;
+                        removed += 1;
+                    }
+                }
+            }
+            println!("removed {} temp file(s) from {}", removed, temp.display());
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");

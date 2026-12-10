@@ -2,6 +2,7 @@ mod client;
 mod editor;
 mod editor_helper;
 mod prompt;
+mod theme;
 mod tools;
 
 use std::io::Write;
@@ -12,73 +13,87 @@ use colored::Colorize;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
-use client::{Endpoint, Reply};
+use client::Endpoint;
+use theme::{Theme, Voice};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-#[derive(Parser)]
-#[command(
-    name = "xabraw",
-    version,
-    about = "Minimalist agent harness for OpenAI-compatible endpoints"
-)]
-struct Cli {
-    #[arg(
-        long,
-        env = "XABRAW_URL",
-        default_value = "http://127.0.0.1:8080/v1/chat/completions",
-        global = true
-    )]
-    url: String,
-    #[arg(
-        long,
-        env = "XABRAW_MODEL",
-        default_value = "swift-1.5-iq3_s",
-        global = true
-    )]
-    model: String,
-    #[arg(long, env = "XABRAW_API_KEY", global = true)]
-    api_key: Option<String>,
-    /// Username shown in the REPL prompt (`username >`).
-    #[arg(long, env = "USER", default_value = "user", global = true)]
-    user: String,
-    #[arg(long, env = "XABRAW_AUTH_USER", global = true)]
-    auth_user: Option<String>,
-    #[arg(long, env = "XABRAW_AUTH_PASS", global = true)]
-    auth_pass: Option<String>,
-    #[arg(long, env = "XABRAW_SYSTEM", num_args = 1, global = true)]
-    system: Vec<String>,
-    #[arg(long, env = "XABRAW_TEMP_DIR", global = true)]
-    temp_dir: Option<PathBuf>,
-    #[arg(long, env = "XABRAW_HISTORY", global = true)]
-    history: Option<PathBuf>,
-    #[arg(
-        long,
-        env = "XABRAW_MAX_TOOL_ROUNDS",
-        default_value = "512",
-        global = true
-    )]
-    max_tool_rounds: usize,
-    /// Bytes of tool output kept per call (0 keeps it whole).
-    #[arg(long, env = "XABRAW_MAX_TOOL_BYTES", default_value_t = tools::MAX_OUTPUT, global = true)]
-    max_tool_bytes: usize,
-    #[arg(long, env = "XABRAW_MAX_TOKENS", default_value = "4096", global = true)]
-    max_tokens: usize,
-    /// Fold the conversation to this many characters before each request (0 keeps
-    /// it whole); assumes a provider with a 256k-token context.
-    #[arg(
-        long,
-        env = "XABRAW_MAX_CONTEXT_CHARS",
-        default_value = "1048576",
-        global = true
-    )]
-    max_context_chars: usize,
-    #[arg(long, env = "XABRAW_NO_STREAM", global = true)]
-    no_stream: bool,
-    #[command(subcommand)]
-    command: Option<Command>,
+/// Colour names accepted by the `--color-*` options: plain ANSI colours.
+const COLORS: [&str; 8] = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+];
+/// The whole `Cli` from one table: each option is `field: type, "--flag",
+/// "ENV" [, default = "..."] [, extra = attr]`. The four `--color-*` options
+/// and their defaults are set here, in a single place.
+macro_rules! cli {
+    ($(
+        $(#[doc = $doc:literal])*
+        $field:ident: $ty:ty, $long:literal, $env:literal
+        $(, default = $default_val:literal)?
+        $(, extra = $extra_arg:tt = $extra_val:expr)?
+    ;)* ) => {
+        #[derive(Parser)]
+        #[command(
+            name = "xabraw",
+            version,
+            about = "Minimalist agent harness for OpenAI-compatible endpoints"
+        )]
+        struct Cli {
+            $(
+                $(#[doc = $doc])*
+                #[arg(
+                    global = true,
+                    long = $long,
+                    env = $env,
+                    $(default_value = $default_val,)?
+                    $($extra_arg = $extra_val,)?
+                )]
+                $field: $ty,
+            )*
+            #[command(subcommand)]
+            command: Option<Command>,
+        }
+    };
 }
 
+cli! {
+    /// Endpoint URL.
+    url: String, "url", "XABRAW_URL", default = "http://127.0.0.1:8080/v1/chat/completions";
+    /// Model name.
+    model: String, "model", "XABRAW_MODEL", default = "swift-1.5-iq3_s";
+    /// Bearer token.
+    api_key: Option<String>, "api-key", "XABRAW_API_KEY";
+    /// Username shown in the REPL prompt (`username >`).
+    user: String, "user", "USER", default = "user";
+    /// ANSI colour of the `user` voice.
+    color_user: String, "color-user", "XABRAW_COLOR_USER", default = "green";
+    /// ANSI colour of the `think` voice.
+    color_think: String, "color-think", "XABRAW_COLOR_THINK", default = "magenta";
+    /// ANSI colour of the `model` voice.
+    color_model: String, "color-model", "XABRAW_COLOR_MODEL", default = "cyan";
+    /// ANSI colour of the `shell` voice.
+    color_shell: String, "color-shell", "XABRAW_COLOR_SHELL", default = "yellow";
+    /// Basic auth user.
+    auth_user: Option<String>, "auth-user", "XABRAW_AUTH_USER";
+    /// Basic auth password.
+    auth_pass: Option<String>, "auth-pass", "XABRAW_AUTH_PASS";
+    /// Extra system prompt lines.
+    system: Vec<String>, "system", "XABRAW_SYSTEM", extra = num_args = 1;
+    /// Temp directory.
+    temp_dir: Option<PathBuf>, "temp-dir", "XABRAW_TEMP_DIR";
+    /// Prompt history file.
+    history: Option<PathBuf>, "history", "XABRAW_HISTORY";
+    /// Maximum tool-call rounds per turn.
+    max_tool_rounds: usize, "max-tool-rounds", "XABRAW_MAX_TOOL_ROUNDS", default = "512";
+    /// Bytes of tool output kept per call (0 keeps it whole).
+    max_tool_bytes: usize, "max-tool-bytes", "XABRAW_MAX_TOOL_BYTES", extra = default_value_t = tools::MAX_OUTPUT;
+    /// Maximum completion tokens per request.
+    max_tokens: usize, "max-tokens", "XABRAW_MAX_TOKENS", default = "4096";
+    /// Fold the conversation to this many characters before each request (0 keeps
+    /// it whole); assumes a provider with a 256k-token context.
+    max_context_chars: usize, "max-context-chars", "XABRAW_MAX_CONTEXT_CHARS", default = "1048576";
+    /// Never stream.
+    no_stream: bool, "no-stream", "XABRAW_NO_STREAM";
+}
 #[derive(Subcommand)]
 enum Command {
     /// REPL; with a prompt, a single turn instead.
@@ -97,7 +112,12 @@ fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
         .or_else(|| {
             let home = dirs::home_dir()?;
-            Some(dirs::config_dir().unwrap_or_else(|| home.clone()).join("xabraw").join(sub))
+            Some(
+                dirs::config_dir()
+                    .unwrap_or_else(|| home.clone())
+                    .join("xabraw")
+                    .join(sub),
+            )
         })
         .ok_or_else(|| format!("no --{sub} given and HOME is not set").into())
 }
@@ -192,7 +212,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
     let mut left = rounds;
     loop {
         compact(messages, max_chars);
-        let Reply {
+        let client::Reply {
             content,
             calls,
             interrupted,
@@ -243,16 +263,19 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
         }
         for call in &calls {
             let start = std::time::Instant::now();
-            eprintln!("{}", format!("$ {}", tools::command(&call.args)).yellow());
+            theme::close();
+            theme::write(Voice::Shell, &tools::command(&call.args));
+            theme::close();
             let (output, exit) = tools::exec(&call.name, &call.args, max_bytes).await;
             let elapsed = start.elapsed();
             for line in output.lines() {
-                eprintln!("{}", line.dimmed());
+                theme::write(Voice::Shell, line);
             }
-            eprintln!(
-                "{}",
-                format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit).dimmed()
+            theme::write(
+                Voice::Shell,
+                &format!("({:.2}s, exit {})", elapsed.as_secs_f64(), exit),
             );
+            theme::close();
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -270,6 +293,7 @@ async fn repl(
     temp: &Path,
     cfg: &TurnConfig,
     username: &str,
+    color: colored::Color,
     system: &str,
 ) -> Result<()> {
     let mut editor = editor::line_editor()?;
@@ -277,7 +301,7 @@ async fn repl(
     let mut messages = vec![json!({ "role": "system", "content": system })];
     let mut pending: Option<String> = None;
     loop {
-        let prompt = format!("{} > ", username.cyan());
+        let prompt = format!("{} > ", username.bold().color(color));
         let line = match pending.take() {
             Some(line) => editor.readline_with_initial(&prompt, (&line, "")),
             None => editor.readline(&prompt),
@@ -310,6 +334,7 @@ async fn repl(
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
+                theme::close();
 
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, cfg).await?;
@@ -375,12 +400,28 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    let theme = theme_of(&cli)?;
+    theme::install(theme::Printer::new(
+        theme,
+        theme::Labels {
+            user: format!("{} > ", cli.user),
+            think: "think: ".into(),
+            model: format!("{}: ", cli.model),
+            shell: "$ ".into(),
+        },
+    ));
     let temp = xabraw_path("temp", &cli.temp_dir)?;
     std::fs::create_dir_all(&temp)?;
     let history = xabraw_path("prompt_history.txt", &cli.history)?;
     ensure_file(&history, "")?;
-    ensure_file(&xabraw_path("system_prompt.txt", &None)?, &prompt::system(&temp))?;
-    ensure_file(&xabraw_path("compaction_prompt.txt", &None)?, &prompt::compaction(&temp))?;
+    ensure_file(
+        &xabraw_path("system_prompt.txt", &None)?,
+        &prompt::system(&temp),
+    )?;
+    ensure_file(
+        &xabraw_path("compaction_prompt.txt", &None)?,
+        &prompt::compaction(&temp),
+    )?;
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,
@@ -435,6 +476,7 @@ async fn run() -> Result<()> {
                 &temp,
                 &cfg,
                 &cli.user,
+                theme.user,
                 &system_prompt(&cli.system, &temp)?,
             )
             .await?
@@ -442,4 +484,23 @@ async fn run() -> Result<()> {
     }
     std::io::stdout().flush().ok();
     Ok(())
+}
+
+/// Colours of the four voices, by the names given on the command line.
+fn theme_of(cli: &Cli) -> Result<Theme> {
+    let parse = |name: &str| -> Result<colored::Color> {
+        name.parse().map_err(|_| {
+            format!(
+                "unknown colour `{name}`; expected one of {}",
+                COLORS.join(", ")
+            )
+            .into()
+        })
+    };
+    Ok(Theme {
+        user: parse(&cli.color_user)?,
+        think: parse(&cli.color_think)?,
+        model: parse(&cli.color_model)?,
+        shell: parse(&cli.color_shell)?,
+    })
 }

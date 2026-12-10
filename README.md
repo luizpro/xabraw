@@ -29,6 +29,14 @@ is unix tools and pipes, why the whole thinking is in your face as it
 happens, and why there will never be a toolcall other than shell. One. The
 rest, unix already solves.
 
+## Dogfooding
+
+xabraw was used to implement xabraw: this harness, its prompts and this very
+README were built with xabraw running against a local endpoint, shell-only.
+That is also where most of the defaults above came from — each knob was tuned
+by watching the harness work on itself, tool rounds, clipping, compaction and
+all.
+
 ## Build
 
 ```
@@ -70,6 +78,25 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
 | `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
+
+## Example config: DeepSeek
+
+Any OpenAI-compatible endpoint works; DeepSeek needs the URL, a model name and
+a bearer token. Put the token in the environment, not on the command line:
+
+```
+export DEEPSEEK_API_KEY=sk-…
+alias xdabraw='XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
+  XABRAW_MODEL=deepseek-chat XABRAW_API_KEY="$DEEPSEEK_API_KEY" xabraw'
+```
+
+`deepseek-chat` is the cheap one; `deepseek-reasoner` thinks before answering,
+which is worth the tokens on hard tasks and not on simple ones.
+
+```
+xdabraw run "read src/tools.rs and list the tools it exposes"
+xdabraw --max-context-chars 200000 --max-tokens 8000   # raise for the reasoner
+```
 
 ## Tools
 
@@ -137,7 +164,10 @@ valid value there, use a large number).
   conversation before each request when it nears the budget: the initial system
   prompt and the newest user request onward are kept verbatim (so the current
   turn's tool results survive), everything between them is dropped and replaced
-  by a one-line `[context compacted: N …]` notice. `0` keeps the whole
+  by a one-line `[context compacted: N …]` notice. The instruction it follows
+  lives in its own prompt file,
+  [`compaction_prompt.txt`](prompts/compaction_prompt.txt), loaded with
+  `include_str!` in `src/prompt.rs`. `0` keeps the whole
   conversation.
 - **History.** The REPL persists its history with rustyline in
   `$HOME/.config/xabraw/prompt_history.txt`, and reloads it on start.
@@ -149,7 +179,9 @@ valid value there, use a large number).
   over interpreted languages (`python`, `node`, `perl`, `ruby`, …) for
   intermediate tasks, and to compose small unix pipelines instead of scripts.
   `shell` is the only tool: no separate read/write, since `cat`, `sed`, `grep`
-  and `tee` already do that job.
+  and `tee` already do that job. It lives in its own text file,
+  [`system_prompt.txt`](prompts/system_prompt.txt), compiled in with
+  `include_str!` in `src/prompt.rs`.
 
 - **Prompt files.** On first run the config dir `$HOME/.config/xabraw/` is created and
   seeded with the two prompt files below, used as-is afterwards (edit them
@@ -158,6 +190,21 @@ valid value there, use a large number).
   request. Audit them here:
   [`system_prompt.txt`](prompts/system_prompt.txt) and
   [`compaction_prompt.txt`](prompts/compaction_prompt.txt).
+
+## FAQ
+
+**How do I select between models?** Command line arguments, per invocation:
+`xabraw --url … --model … --api-key …`. Every flag also reads from the
+environment, so if you use one provider all the time, alias it in your
+`.bashrc` (see the DeepSeek example above) and stop typing it.
+
+**How do I sandbox it?** Run it as a dedicated unprivileged user — create one,
+drop unnecessary permissions, and launch xabraw from that account. The model
+gets `sh -c` and nothing else, so the boundary is that user and nothing more.
+
+**How do I do multiple tasks?** Multiple instances of xabraw, one per task, in
+different working directories; use tmux or any other multiplexer to keep them
+all on screen.
 
 ## Dependencies
 

@@ -85,10 +85,7 @@ impl Endpoint {
     }
 
     async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        let mut resp = self
-            .request(&self.body(messages, tools))
-            .send()
-            .await?;
+        let mut resp = self.request(&self.body(messages, tools)).send().await?;
         let status = resp.status();
         if !status.is_success() {
             return Err(format!(

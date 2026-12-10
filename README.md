@@ -76,15 +76,16 @@ Every flag is also readable from the environment (clap `env` support):
 | flag | env | default |
 | --- | --- | --- |
 | `--url` | `XABRAW_URL` | `http://127.0.0.1:8080/v1/chat/completions` |
-| `--model` | `XABRAW_MODEL` | `swift-1.5-iq3_s` |
+| `--model` | `XABRAW_MODEL` | `Qwen4-35B-A3B-Ultra.strata` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
 | `--user` | `USER` (native) | REPL prompt name (`username >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
-| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.config/xabraw/temp` |
+| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files` |
 | `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
+| `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` (seconds a tool call may run before it is killed) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
 
@@ -92,7 +93,7 @@ Every flag is also readable from the environment (clap `env` support):
 
 Only one, advertised to the model as a function:
 
-- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status.
+- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124.
 
 There is no dedicated read or write tool on purpose: `cat`, `sed -n`, `grep`
 cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no
@@ -111,11 +112,14 @@ use an alias in your `.bashrc` if you are tired of typing it.
 
 **How do I sandbox it?** Run it as a dedicated unprivileged user — create one,
 drop unnecessary permissions, and launch xabraw from that account. The model
-gets `sh -c` and nothing else, so the boundary is that user and nothing more.
+gets `sh -c` and nothing else, so the boundary is that user and nothing more. A
+throwaway Docker container works too, if you prefer that.
 
 **How do I do multiple tasks?** Multiple instances of xabraw, one per task, in
 different working directories; use tmux or any other multiplexer to keep them
 all on screen.
+
+**How do I see usage and money spent?** Just use the provider monitor.
 
 ## Dependencies
 

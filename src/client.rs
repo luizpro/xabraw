@@ -117,7 +117,6 @@ impl Endpoint {
         }
         if reply.content.trim().is_empty() && reply.reasoning.trim().is_empty() {
             theme::write(Voice::Model, "[empty output]");
-            theme::close();
         } else {
             theme::close();
         }

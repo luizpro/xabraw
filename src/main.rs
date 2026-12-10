@@ -157,91 +157,123 @@ fn system_prompt(extra: &[String], temp: &Path) -> Result<String> {
         .fold(base, |acc, line| format!("{acc}\n{line}")))
 }
 
-/// Compact the middle of the conversation when it nears the char budget.
-/// The result is always three parts: the original first message (byte for
-/// byte), one summary standing in for everything between it and the newest
-/// user request, and the newest user request onward (kept verbatim, so tool
-/// results of the current turn survive). The summary is extremely compacted;
-/// only the cached head prefix is preserved between compactions.
-
 /// Bytes the request would send: the JSON of every message.
 fn context_size(messages: &[Value]) -> usize {
     messages.iter().map(|message| message.to_string().len()).sum()
 }
 
-/// Byte counts as `Nkb`, `Nmb` (or plain `Nb` when under 1kb).
-fn human_size(bytes: usize) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    let bytes = bytes as f64;
-    if bytes >= MB {
-        format!("{:.1}mb", bytes / MB)
-    } else if bytes >= KB {
-        format!("{:.1}kb", bytes / KB)
-    } else {
-        format!("{bytes:.0}b")
-    }
+/// The compaction prompt: the file in the config dir if the user edited it,
+/// the bundled template otherwise.
+fn compaction_prompt(temp: &Path) -> Result<String> {
+    let path = xabraw_path("compaction_prompt.txt", &None)?;
+    Ok(std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::compaction(temp)))
 }
-fn compact(messages: &mut Vec<Value>, max_chars: usize) {
+
+/// One summarising completion: head plus middle, asking for the summary.
+async fn summarise(ep: &Endpoint, head: &[Value], middle: &[Value], temp: &Path) -> Result<String> {
+    let mut request = head.to_vec();
+    request.extend_from_slice(middle);
+    request.push(json!({
+        "role": "user",
+        "content": compaction_prompt(temp)?,
+    }));
+    let reply = ep.completion(&request, &json!([])).await?;
+    Ok(reply.content.trim().to_string())
+}
+
+/// Compact when the conversation nears the char budget. The result is three
+/// parts, in this order: the initial prompt verbatim, one summarised message
+/// standing for everything between it and the newest user request, and the
+/// newest user request verbatim. The summary is written by the model with the
+/// compaction prompt, so the cached head prefix survives; tool results of the
+/// middle are lost, which is why compaction happens before a request, never
+/// inside a turn.
+/// Compact the conversation. Returns true when messages were actually replaced.
+/// With `force`, the budget check is skipped: `/compact` always summarises.
+async fn compact(ep: &Endpoint, messages: &mut Vec<Value>, max_chars: usize, temp: &Path, force: bool) -> bool {
     let size = |message: &Value| message.to_string().len();
     let total = messages.iter().map(size).sum::<usize>();
-    if max_chars == 0 || total <= max_chars || messages.len() < 3 {
-        return;
+    if messages.len() < 3 {
+        return false;
+    }
+    if !force && (max_chars == 0 || total <= max_chars) {
+        return false;
     }
     let is_user = |message: &Value| message.get("role").and_then(Value::as_str) == Some("user");
     let last_user = match messages.iter().rposition(is_user) {
         Some(index) => index,
-        None => return,
+        None => return false,
     };
     if last_user < 2 {
-        eprintln!(
-            "{}",
-            format!("[context over budget: initial prompt plus newest request alone is {total} > {max_chars} chars]").dimmed()
-        );
-        return;
+        if force {
+            eprintln!("{}", "[nothing to compact: conversation too short]".dimmed());
+        } else {
+            eprintln!(
+                "{}",
+                format!("[context over budget: initial prompt plus newest request alone is {total} > {max_chars} chars]").dimmed()
+            );
+        }
+        return false;
     }
-    let dropped = last_user - 1;
-    let notice = json!({
-        "role": "system",
-        "content": format!("[context compacted: {dropped} messages between the initial prompt and the newest request dropped to stay near {max_chars} characters]"),
-    });
-    let mut tail = messages[last_user..].to_vec();
-    messages.truncate(1);
-    messages.push(notice);
-    messages.append(&mut tail);
+    let head = &messages[..1];
+    let middle = &messages[1..last_user];
+    let tail = messages[last_user..].to_vec();
+    let summary = match summarise(ep, head, middle, temp).await {
+        Ok(text) if !text.is_empty() => text,
+        _ => {
+            eprintln!(
+                "{}",
+                format!("[context still over budget: {total} > {max_chars} chars; the summary could not be written, nothing was dropped]").dimmed()
+            );
+            return false;
+        }
+    };
+    let dropped = middle.len();
+    let before = messages.len();
+    let mut compacted = vec![head[0].clone(), json!({ "role": "user", "content": summary })];
+    compacted.append(&mut tail.clone());
+    *messages = compacted;
     let after = messages.iter().map(size).sum::<usize>();
     if after > max_chars {
         eprintln!(
             "{}",
-            format!("[context still over budget: {after} > {max_chars} chars, head plus newest request are kept whole]").dimmed()
+            format!("[context still over budget: {after} > {max_chars} chars, prompt, summary and newest request are kept whole]").dimmed()
         );
     } else {
         eprintln!(
             "{}",
-            format!("[context compacted: {dropped} middle messages dropped, {total} > {max_chars} chars]").dimmed()
+            format!(
+                "[context compacted: {dropped} middle messages summarised, {before} > {} messages, {total} > {after} chars]",
+                messages.len()
+            )
+            .dimmed()
         );
     }
+    true
 }
 /// Limits and flags shared by a single turn of the conversation.
-struct TurnConfig {
+struct TurnConfig<'a> {
     rounds: usize,
     max_chars: usize,
     max_bytes: usize,
     timeout: Duration,
+    /// Temp directory: compaction reads the compaction prompt from it.
+    temp: &'a Path,
 }
 
-async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Result<()> {
+async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) -> Result<()> {
     let TurnConfig {
         rounds,
         max_chars,
         max_bytes,
+        temp,
         timeout,
     } = cfg;
-    let (rounds, max_chars, max_bytes, timeout) = (*rounds, *max_chars, *max_bytes, *timeout);
+    let (rounds, max_chars, max_bytes, timeout, temp) = (*rounds, *max_chars, *max_bytes, *timeout, temp);
     let definitions = tools::definitions(timeout);
     let mut left = rounds;
     loop {
-        compact(messages, max_chars);
+        compact(ep, messages, max_chars, temp, false).await;
         let client::Reply {
             content,
             calls,
@@ -249,7 +281,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
             truncated,
             ..
         } = ep.completion(messages, &definitions).await?;
-        let ctx = format!(" (ctx: {})", human_size(context_size(messages)));
+        let ctx = format!(" (ctx: {} bytes)", context_size(messages));
         theme::note(&ctx);
         theme::close();
         if truncated {
@@ -326,7 +358,7 @@ async fn repl(
     ep: &Endpoint,
     history: &Path,
     temp: &Path,
-    cfg: &TurnConfig,
+    cfg: &TurnConfig<'_>,
     username: &str,
     color: colored::Color,
     system: &str,
@@ -350,15 +382,21 @@ async fn repl(
             }
             Ok(line) if line.trim() == "/compact" => {
                 let before = messages.len();
-                compact(&mut messages, cfg.max_chars);
-                println!(
-                    "{}",
-                    format!(
-                        "conversation compacted: {before} > {} messages",
-                        messages.len()
-                    )
+                let total = context_size(&messages);
+                if compact(ep, &mut messages, cfg.max_chars, cfg.temp, true).await {
+                    println!(
+                        "{}",
+                        format!(
+                            "conversation compacted: {before} > {} messages, {} > {} bytes",
+                            messages.len(),
+                            total,
+                            context_size(&messages),
+                        )
                     .dimmed()
-                );
+                    );
+                } else {
+                    println!("{}", "nothing to compact".dimmed());
+                }
             }
             Ok(line) if line.trim() == "/help" => {
                 println!(
@@ -439,7 +477,6 @@ async fn run() -> Result<()> {
     theme::install(theme::Printer::new(
         theme,
         theme::Labels {
-            user: format!("{} > ", cli.user),
             think: "think: ".into(),
             model: format!("{}: ", cli.model),
             shell: "$ ".into(),
@@ -469,6 +506,7 @@ async fn run() -> Result<()> {
         max_chars: cli.max_context_chars,
         max_bytes: cli.max_tool_bytes,
         timeout: Duration::from_secs(cli.tool_timeout.max(1)),
+        temp: &temp,
     };
     match cli.command {
         Some(Command::Config) => println!(

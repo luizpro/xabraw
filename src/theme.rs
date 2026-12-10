@@ -7,10 +7,8 @@ use colored::{Color, Colorize};
 
 /// The four voices of a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Voice {
     /// What the user typed at `user >`.
-    User,
     /// The model's reasoning.
     Think,
     /// The model's answer.
@@ -22,6 +20,7 @@ pub enum Voice {
 /// Colours of the four voices, one per `--color-*` option.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    #[allow(dead_code)]
     pub user: Color,
     pub think: Color,
     pub model: Color,
@@ -31,7 +30,6 @@ pub struct Theme {
 impl Theme {
     pub fn color(self, voice: Voice) -> Color {
         match voice {
-            Voice::User => self.user,
             Voice::Think => self.think,
             Voice::Model => self.model,
             Voice::Shell => self.shell,
@@ -42,7 +40,6 @@ impl Theme {
 /// Labels (identifiers) printed in bold before the text of each voice.
 #[derive(Clone, Debug)]
 pub struct Labels {
-    pub user: String,
     pub think: String,
     pub model: String,
     pub shell: String,
@@ -51,7 +48,6 @@ pub struct Labels {
 impl Labels {
     fn label(&self, voice: Voice) -> String {
         match voice {
-            Voice::User => self.user.clone(),
             Voice::Think => self.think.clone(),
             Voice::Model => self.model.clone(),
             Voice::Shell => self.shell.clone(),
@@ -138,12 +134,6 @@ fn with(f: impl FnOnce(&Printer)) {
 /// Print `text` in `voice`.
 pub fn write(voice: Voice, text: &str) {
     with(|printer| printer.write(voice, text))
-}
-
-/// Start the line of `voice`.
-#[allow(dead_code)]
-pub fn open(voice: Voice) {
-    with(|printer| printer.open(voice))
 }
 
 /// Close the current line.

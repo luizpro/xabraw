@@ -87,7 +87,7 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` (seconds a tool call may run before it is killed) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
-| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
+| `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no automatic compaction; assumes a 256k-context provider) |
 
 ## Tools
 

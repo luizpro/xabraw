@@ -87,7 +87,6 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no compaction; assumes a 256k-context provider) |
-| `--no-stream` | `XABRAW_NO_STREAM` | streaming on |
 
 ## Tools
 

@@ -66,12 +66,12 @@ impl Endpoint {
         rb
     }
 
-    fn body(&self, messages: &[Value], tools: &Value, stream: bool) -> Value {
+    fn body(&self, messages: &[Value], tools: &Value) -> Value {
         let mut body = json!({
             "model": self.model,
             "messages": messages,
             "tools": tools,
-            "stream": stream,
+            "stream": true,
         });
         if self.max_tokens > 0 {
             body.as_object_mut()
@@ -80,83 +80,13 @@ impl Endpoint {
         body
     }
 
-    pub async fn completion(
-        &self,
-        messages: &[Value],
-        tools: &Value,
-        stream: bool,
-    ) -> Result<Reply> {
-        if stream {
-            self.stream(messages, tools).await
-        } else {
-            self.once(messages, tools).await
-        }
-    }
-
-    async fn once(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        let resp = self
-            .request(&self.body(messages, tools, false))
-            .send()
-            .await?;
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            return Err(format!("{status}: {}", clipped(&body)).into());
-        }
-        let value: Value = serde_json::from_str(&body)?;
-        let message = value
-            .pointer("/choices/0/message")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let calls = message
-            .get("tool_calls")
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .map(|tc| Call {
-                        id: tc
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .into(),
-                        name: tc
-                            .pointer("/function/name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .into(),
-                        args: tc
-                            .pointer("/function/arguments")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .into(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let content = message
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let reasoning = reasoning_of(&message).unwrap_or_default().to_string();
-        theme::write(Voice::Think, &reasoning);
-        theme::write(Voice::Model, &content);
-        theme::close();
-        Ok(Reply {
-            content,
-            reasoning,
-            calls,
-            truncated: value
-                .pointer("/choices/0/finish_reason")
-                .and_then(Value::as_str)
-                == Some("length"),
-            ..Default::default()
-        })
+    pub async fn completion(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
+        self.stream(messages, tools).await
     }
 
     async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
         let mut resp = self
-            .request(&self.body(messages, tools, true))
+            .request(&self.body(messages, tools))
             .send()
             .await?;
         let status = resp.status();

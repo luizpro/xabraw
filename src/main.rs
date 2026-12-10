@@ -91,8 +91,6 @@ cli! {
     /// Fold the conversation to this many characters before each request (0 keeps
     /// it whole); assumes a provider with a 256k-token context.
     max_context_chars: usize, "max-context-chars", "XABRAW_MAX_CONTEXT_CHARS", default = "1048576";
-    /// Never stream.
-    no_stream: bool, "no-stream", "XABRAW_NO_STREAM";
 }
 #[derive(Subcommand)]
 enum Command {
@@ -197,7 +195,6 @@ struct TurnConfig {
     rounds: usize,
     max_chars: usize,
     max_bytes: usize,
-    stream: bool,
 }
 
 async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Result<()> {
@@ -205,9 +202,8 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
         rounds,
         max_chars,
         max_bytes,
-        stream,
     } = cfg;
-    let (rounds, max_chars, max_bytes, stream) = (*rounds, *max_chars, *max_bytes, *stream);
+    let (rounds, max_chars, max_bytes) = (*rounds, *max_chars, *max_bytes);
     let definitions = tools::definitions();
     let mut left = rounds;
     loop {
@@ -218,7 +214,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig) -> Res
             interrupted,
             truncated,
             ..
-        } = ep.completion(messages, &definitions, stream).await?;
+        } = ep.completion(messages, &definitions).await?;
         if truncated {
             eprintln!(
                 "{}",
@@ -429,12 +425,10 @@ async fn run() -> Result<()> {
         cli.api_key.clone(),
         cli.auth_user.clone().zip(cli.auth_pass.clone()),
     );
-    let stream = !cli.no_stream;
     let cfg = TurnConfig {
         rounds: cli.max_tool_rounds,
         max_chars: cli.max_context_chars,
         max_bytes: cli.max_tool_bytes,
-        stream,
     };
     match cli.command {
         Some(Command::Config) => println!(
@@ -445,8 +439,6 @@ async fn run() -> Result<()> {
                 "auth": { "bearer": cli.api_key.is_some(), "basic": cli.auth_user.is_some() && cli.auth_pass.is_some() },
                 "temp_dir": temp,
                 "history": history,
-                "temp_chars": std::fs::read(temp.join("turn_001.txt")).map(|t| t.len()).unwrap_or(0),
-                "stream": stream,
                 "max_tool_rounds": cli.max_tool_rounds,
                 "max_tool_bytes": cli.max_tool_bytes,
                 "max_tokens": cli.max_tokens,

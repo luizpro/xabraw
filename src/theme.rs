@@ -1,0 +1,152 @@
+//! How the conversation is printed: the label and the ANSI colour of each
+//! voice, and the rule that a voice never shares a line with another one.
+use std::cell::RefCell;
+use std::io::Write;
+
+use colored::{Color, Colorize};
+
+/// The four voices of a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Voice {
+    /// What the user typed at `user >`.
+    User,
+    /// The model's reasoning.
+    Think,
+    /// The model's answer.
+    Model,
+    /// A tool call and its output.
+    Shell,
+}
+
+/// Colours of the four voices, one per `--color-*` option.
+#[derive(Clone, Copy, Debug)]
+pub struct Theme {
+    pub user: Color,
+    pub think: Color,
+    pub model: Color,
+    pub shell: Color,
+}
+
+impl Theme {
+    pub fn color(self, voice: Voice) -> Color {
+        match voice {
+            Voice::User => self.user,
+            Voice::Think => self.think,
+            Voice::Model => self.model,
+            Voice::Shell => self.shell,
+        }
+    }
+}
+
+/// Labels (identifiers) printed in bold before the text of each voice.
+#[derive(Clone, Debug)]
+pub struct Labels {
+    pub user: String,
+    pub think: String,
+    pub model: String,
+    pub shell: String,
+}
+
+impl Labels {
+    fn label(&self, voice: Voice) -> String {
+        match voice {
+            Voice::User => self.user.clone(),
+            Voice::Think => self.think.clone(),
+            Voice::Model => self.model.clone(),
+            Voice::Shell => self.shell.clone(),
+        }
+    }
+}
+
+/// Prints the conversation, remembering which voice wrote last: switching
+/// voices closes the current line first, so two voices never collapse onto
+/// the same line (think text interleaved with answer deltas, tool output after
+/// an answer, and so on).
+pub struct Printer {
+    theme: Theme,
+    labels: Labels,
+    open: RefCell<Option<Voice>>,
+}
+
+impl Printer {
+    pub fn new(theme: Theme, labels: Labels) -> Self {
+        Self {
+            theme,
+            labels,
+            open: RefCell::new(None),
+        }
+    }
+
+    /// Text of `voice`, in its colour; only the label is bold.
+    fn styled(&self, voice: Voice, text: &str) -> String {
+        text.color(self.theme.color(voice)).to_string()
+    }
+
+    /// Print `text` in `voice`, opening its line (with the label) when the
+    /// voice changed since the last text.
+    pub fn write(&self, voice: Voice, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.open(voice);
+        print!("{}", self.styled(voice, text));
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Start the line of `voice`, printing its label. A voice change first
+    /// ends the line the previous voice was writing, so two voices never
+    /// share one line.
+    pub fn open(&self, voice: Voice) {
+        if self.open.borrow().is_some_and(|last| last == voice) {
+            return;
+        }
+        self.close();
+        let label = self.labels.label(voice);
+        print!("{}", label.bold().color(self.theme.color(voice)));
+        let _ = std::io::stdout().flush();
+        *self.open.borrow_mut() = Some(voice);
+    }
+
+    /// Close the line being written, if any.
+    pub fn close(&self) {
+        if self.open.borrow().is_some() {
+            *self.open.borrow_mut() = None;
+            println!();
+            let _ = std::io::stdout().flush();
+        }
+    }
+}
+
+thread_local! {
+    static PRINTER: RefCell<Option<Printer>> = const { RefCell::new(None) };
+}
+
+/// Install the printer used by [`write`], [`open`] and [`close`].
+pub fn install(printer: Printer) {
+    PRINTER.with(|slot| *slot.borrow_mut() = Some(printer));
+}
+
+fn with(f: impl FnOnce(&Printer)) {
+    PRINTER.with(|slot| {
+        if let Some(printer) = slot.borrow().as_ref() {
+            f(printer);
+        }
+    });
+}
+
+/// Print `text` in `voice`.
+pub fn write(voice: Voice, text: &str) {
+    with(|printer| printer.write(voice, text))
+}
+
+/// Start the line of `voice`.
+#[allow(dead_code)]
+pub fn open(voice: Voice) {
+    with(|printer| printer.open(voice))
+}
+
+/// Close the current line.
+pub fn close() {
+    with(Printer::close)
+}

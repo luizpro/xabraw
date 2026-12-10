@@ -1,9 +1,8 @@
-use colored::{Color, Colorize};
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
-use std::io::Write;
 
 use crate::Result;
+use crate::theme::{self, Voice};
 
 #[derive(Debug, Clone, Default)]
 pub struct Call {
@@ -22,28 +21,6 @@ pub struct Reply {
     done: bool,
 }
 
-#[derive(Debug, Default)]
-struct Section(std::cell::RefCell<String>);
-
-impl Section {
-    fn reset(&self) {
-        self.0.borrow_mut().clear();
-    }
-
-    fn show(&self, text: &str, label: &str, color: Color) {
-        let mut current = self.0.borrow_mut();
-        if current.as_str() != label {
-            if !current.is_empty() {
-                println!();
-            }
-            *current = label.to_string();
-            print!("{}", label.color(color));
-        }
-        print!("{}", text.color(color));
-        std::io::stdout().flush().ok();
-    }
-}
-
 fn reasoning_of(delta: &Value) -> Option<&str> {
     ["reasoning", "reasoning_content", "thinking"]
         .into_iter()
@@ -58,7 +35,6 @@ pub struct Endpoint {
     max_tokens: usize,
     api_key: Option<String>,
     basic: Option<(String, String)>,
-    section: Section,
 }
 
 impl Endpoint {
@@ -76,13 +52,7 @@ impl Endpoint {
             max_tokens,
             api_key,
             basic,
-            section: Section::default(),
         }
-    }
-
-    /// Label printed above model output: the real model name.
-    fn model_label(&self) -> String {
-        format!("{}: ", self.model)
     }
 
     fn request(&self, body: &Value) -> RequestBuilder {
@@ -124,7 +94,6 @@ impl Endpoint {
     }
 
     async fn once(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        self.section.reset();
         let resp = self
             .request(&self.body(messages, tools, false))
             .send()
@@ -170,13 +139,9 @@ impl Endpoint {
             .unwrap_or_default()
             .to_string();
         let reasoning = reasoning_of(&message).unwrap_or_default().to_string();
-        if !reasoning.is_empty() {
-            self.section.show(&reasoning, "think: ", Color::Magenta);
-        }
-        self.section
-            .show(&content, &self.model_label(), Color::Cyan);
-        println!();
-        std::io::stdout().flush().ok();
+        theme::write(Voice::Think, &reasoning);
+        theme::write(Voice::Model, &content);
+        theme::close();
         Ok(Reply {
             content,
             reasoning,
@@ -190,7 +155,6 @@ impl Endpoint {
     }
 
     async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        self.section.reset();
         let mut resp = self
             .request(&self.body(messages, tools, true))
             .send()
@@ -211,7 +175,7 @@ impl Endpoint {
                 chunk = future => match chunk? {
                     Some(bytes) => {
                         buf.push_str(&String::from_utf8_lossy(&bytes));
-                        drain(&mut buf, &mut reply, &self.section, &self.model_label())?;
+                        drain(&mut buf, &mut reply)?;
                     }
                     None => break,
                 },
@@ -221,16 +185,17 @@ impl Endpoint {
                 }
             }
         }
-        if reply.content.trim().is_empty() {
-            println!("{}", format!("{}[empty output]", self.model_label()).cyan());
+        if reply.content.trim().is_empty() && reply.reasoning.trim().is_empty() {
+            theme::write(Voice::Model, "[empty output]");
+            theme::close();
+        } else {
+            theme::close();
         }
-        println!();
-        std::io::stdout().flush().ok();
         Ok(reply)
     }
 }
 
-fn drain(buf: &mut String, reply: &mut Reply, section: &Section, model_label: &str) -> Result<()> {
+fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
     while let Some(pos) = buf.find('\n') {
         let line = buf[..pos].trim_end_matches('\r').to_string();
         buf.drain(..=pos);
@@ -253,11 +218,11 @@ fn drain(buf: &mut String, reply: &mut Reply, section: &Section, model_label: &s
         }
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {
-            section.show(text, model_label, Color::Cyan);
+            theme::write(Voice::Model, text);
             reply.content.push_str(text);
         }
         if let Some(text) = delta.and_then(reasoning_of) {
-            section.show(text, "think: ", Color::Magenta);
+            theme::write(Voice::Think, text);
             reply.reasoning.push_str(text);
         }
         if let Some(list) = delta

@@ -30,7 +30,7 @@ pub type LineEditor = Editor<EditorHelper, DefaultHistory>;
 
 /// REPL editor with Ctrl-E and Ctrl-Q bound to [`Request`].
 pub fn line_editor() -> rustyline::Result<LineEditor> {
-    let mut editor = Editor::<EditorHelper, DefaultHistory>::with_helper(EditorHelper::default())?;
+    let mut editor = Editor::<EditorHelper, DefaultHistory>::with_helper(EditorHelper)?;
     editor.bind_sequence(
         KeyEvent::ctrl('E'),
         EventHandler::Conditional(Box::new(RequestHandler(Request::Edit(String::new())))),

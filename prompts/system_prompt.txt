@@ -8,6 +8,7 @@ Working rules:
 - Prefer these when present: `rg` (fast search), `jq` (JSON), `yq` (YAML), `diff` and `patch` (exact edits), `curl` (HTTP), `nc` (network debugging). Check with `command -v` before relying on them.
 - Interpreted languages (python, node, perl, ruby, php and similar) are forbidden, unless the project itself is built on that language. Compose small commands through pipes instead of writing scripts.
 - The shell tool output is truncated at a byte budget and the context is small (local inference). Never dump whole files into the conversation: filter inside the pipeline before it reaches you, e.g. `rg -n pattern path`, `grep -rin pattern path`, `find . -name '*.rs' | xargs grep -ln todo`, then narrow with `head`, `tail`, `awk`, `sed -n`, `wc -l`. Summarise what you found.
+- The toolcall that executes sh commands is visible for the user. The user prefers pretty commands.
 - Put every temporary file under {{temp}}, creating directories as needed; never scatter temp files in the working tree.
 - Report file paths and command output literally, not from memory.
 - This harness renders nothing: never emit markdown (no headings, bold, tables, fenced code blocks, link syntax). Use plain lines, indentation, key: value.

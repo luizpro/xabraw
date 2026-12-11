@@ -355,7 +355,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            for line in output.lines() {
+            // Only printable chars ever reach the terminal: control chars (bell, escapes,
+            // cursor moves) stay out of the display; the model still sees the
+            // raw `output` in the tool message.
+            let printable = output
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>();
+            for line in printable.lines() {
                 theme::unlabeled(Voice::Shell, line);
             }
             theme::note(&format!(

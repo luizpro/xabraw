@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use colored::{Color, Colorize};
 
 const SYSTEM_TEMPLATE: &str = include_str!("../prompts/system_prompt.txt");
 pub const COMPACTION_TEMPLATE: &str = include_str!("../prompts/compaction_prompt.txt");
@@ -11,6 +13,59 @@ pub fn config_dir() -> Option<std::path::PathBuf> {
             .unwrap_or_else(|| home.clone())
             .join("xabraw"),
     )
+}
+
+/// `user path branch > ` for the REPL prompt: the user voice, the working
+/// directory relative to `~`, and the current git branch.
+/// Both parts are read again on every call, so a branch switch -- by the agent
+/// or by anyone else -- shows up on the next prompt.
+pub fn line(user: &str, color: Color) -> String {
+    format!(
+        "{} {} {} > ",
+        user.bold().color(color),
+        short_path(&current_dir()).dimmed(),
+        branch().dimmed()
+    )
+}
+
+/// The working directory, or `.` when it cannot be read.
+fn current_dir() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// The path shown in the prompt: `~/…` under the home directory, else absolute.
+pub fn short_path(cwd: &Path) -> String {
+    let display = cwd.display().to_string();
+    let home = dirs::home_dir().filter(|dir| dir.is_absolute());
+    match home {
+        Some(home) => match display.strip_prefix(&home.display().to_string()) {
+            Some(rest) => format!("~{}", rest),
+            None => display,
+        },
+        None => display,
+    }
+}
+
+/// The current git branch, read from `.git` with no subprocess; `none` outside
+/// a repository. Detached heads report their commit.
+fn branch() -> String {
+    let head = match std::fs::read_to_string(
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(".git/HEAD"),
+    ) {
+        Ok(head) => head,
+        Err(_) => return "none".to_string(),
+    };
+    let head = head.trim();
+    match head.strip_prefix("ref: refs/heads/") {
+        Some(name) => name.to_string(),
+        None => head
+            .strip_prefix("ref: ")
+            .map(str::to_string)
+            .or_else(|| Some(head.chars().take(7).collect()))
+            .unwrap_or_else(|| "none".to_string()),
+    }
 }
 
 /// The bundled prompt template with `{{cwd}}`, `{{temp}}` and `{{config}}`

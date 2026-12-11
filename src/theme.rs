@@ -8,7 +8,7 @@ use colored::{Color, Colorize};
 /// The four voices of a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice {
-    /// What the user typed at `user >`.
+    /// What the user typed at the prompt.
     /// The model's reasoning.
     Think,
     /// The model's answer.

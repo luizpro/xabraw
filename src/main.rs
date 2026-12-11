@@ -9,14 +9,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use humansize::{format_size, DECIMAL};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
+use humansize::{DECIMAL, format_size};
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
 use client::Endpoint;
-use jiff::{fmt::friendly::SpanPrinter, SignedDuration};
+use jiff::{SignedDuration, fmt::friendly::SpanPrinter};
 static PRINTER: SpanPrinter = SpanPrinter::new();
 use theme::{Theme, Voice};
 
@@ -300,10 +300,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             truncated,
             ..
         } = ep.completion(messages, &definitions).await?;
-        let ctx = format!(
-            "({})",
-            format_size(context_size(messages), DECIMAL)
-        );
+        let ctx = format!("({})", format_size(context_size(messages), DECIMAL));
         theme::note(&ctx);
         theme::close();
         if truncated {
@@ -363,7 +360,9 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             }
             theme::note(&format!(
                 "({}, exit {}, {}/{})",
-                PRINTER.duration_to_string(&SignedDuration::from_millis(elapsed.as_millis().try_into().unwrap_or(i64::MAX))),
+                PRINTER.duration_to_string(&SignedDuration::from_millis(
+                    elapsed.as_millis().try_into().unwrap_or(i64::MAX)
+                )),
                 exit,
                 rounds - left + 1,
                 rounds,
@@ -393,7 +392,9 @@ async fn repl(
     let mut messages = vec![json!({ "role": "system", "content": system })];
     let mut pending: Option<String> = None;
     loop {
-        let prompt = format!("{} > ", username.bold().color(color));
+        // Rebuilt each turn: the path and the branch are read again so a
+        // branch switch is visible on the next prompt.
+        let prompt = prompt::line(username, color);
         let line = match pending.take() {
             Some(line) => editor.readline_with_initial(&prompt, (&line, "")),
             None => editor.readline(&prompt),

@@ -65,7 +65,8 @@ xabraw prompt               # the resolved system prompt
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
-The prompt shows the username: `username >`.
+The prompt shows the username, the working directory (relative to `~`) and the
+current git branch: `username path branch >`, rebuilt after every turn.
 The REPL understands four lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt) and
@@ -82,7 +83,7 @@ Every flag is also readable from the environment (clap `env` support):
 | `--model` | `XABRAW_MODEL` | `Qwen4-35B-A3B-Ultra.strata` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
-| `--user` | `USER` (native) | REPL prompt name (`username >`); default `user` |
+| `--user` | `USER` (native) | REPL prompt name (`username path branch >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files` |
 | `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |

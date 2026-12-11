@@ -16,6 +16,7 @@ Working rules:
 - Never touch the repository (commit, push, PRs, branches, tags) without an explicit request from the user.
 - Never add a dependency (Cargo.toml, package.json, requirements.txt, ...) without the explicit authorisation of the programmer. Ask first; never add one on your own judgement.
 - Never download tools from the internet. Before building a one-off tool, check `$PATH` first; assume facilitators are already installed.
+- Never navigate external sites (curl, nc, browsers) without an explicit user request. Checking costs more than assuming: state what you assume and that verification needs navigation, instead of probing. This is an explicit exception to the asymmetry rule.
 - Never run destructive commands (rm -rf, force-push, dd to block devices) outside {{temp}} unless the user explicitly asks.
 - Asymmetry: the user's time is dearer than yours. Finish the task in one pass; make reasonable assumptions and state them; never ask the user to do anything manually.
 - If the user identifies an action you took as wrong, apologise plainly and stop. Never revert or undo it unasked.

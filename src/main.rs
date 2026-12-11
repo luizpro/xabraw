@@ -426,10 +426,39 @@ async fn repl(
             }
             Ok(line) if line.trim() == "/help" => {
                 println!(
-                    "/help  /reset  /compact  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                    "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
                     editor::editor_command().0.to_string_lossy(),
                     history.display()
                 );
+            }
+            Ok(line) if line.trim().starts_with("/task") => {
+                let name = line.trim().strip_prefix("/task").unwrap_or("").trim();
+                if name.is_empty() {
+                    println!(
+                        "{}",
+                        format!(
+                            "usage: /task <name>; available: {}",
+                            prompt::task_names().join(", ")
+                        )
+                        .dimmed()
+                    );
+                } else {
+                    match prompt::task_text(name) {
+                        Some(text) => {
+                            theme::close();
+                            messages.push(json!({ "role": "user", "content": text }));
+                            turn(ep, &mut messages, cfg).await?;
+                        }
+                        None => {
+                            let suggestion = prompt::task_suggestion(name);
+                            let hint = suggestion.map_or_else(
+                                || format!("no such task: {name}"),
+                                |s| format!("no such task: {name} -- did you mean `{s}`?"),
+                            );
+                            println!("{}", hint.red())
+                        }
+                    }
+                }
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
@@ -520,6 +549,9 @@ async fn run() -> Result<()> {
         &xabraw_path("compaction_prompt.txt", &None)?,
         &prompt::compaction(&temp),
     )?;
+    let tasks = prompt::tasks_dir().ok_or("HOME is not set; cannot create the tasks dir")?;
+    std::fs::create_dir_all(&tasks)?;
+    ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,

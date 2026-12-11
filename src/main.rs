@@ -1,6 +1,7 @@
 mod client;
 mod editor;
 mod editor_helper;
+mod log;
 mod prompt;
 mod theme;
 mod tools;
@@ -304,13 +305,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         theme::note(&ctx);
         theme::close();
         if truncated {
-            eprintln!(
-                "{}",
-                "[answer hit --max-tokens; raise it for long output]".yellow()
+            theme::note(
+                &"[answer hit --max-tokens; raise it for long output]"
+                    .yellow()
+                    .to_string(),
             );
         }
         if interrupted {
-            eprintln!("{}", "[generation interrupted]".red());
+            theme::note(&"[generation interrupted]".red().to_string());
             messages.push(json!({
                 "role": "assistant",
                 "content": format!("{content}\n[generation interrupted by user]"),
@@ -333,7 +335,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         match left.checked_sub(1) {
             Some(next) => left = next,
             None => {
-                eprintln!("{}", "[tool round limit reached]".red());
+                theme::note(&"[tool round limit reached]".red().to_string());
                 calls.iter().for_each(|call| {
                     messages.push(json!({
                         "role": "tool",
@@ -358,6 +360,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // Only printable chars ever reach the terminal: control chars (bell, escapes,
             // cursor moves) stay out of the display; the model still sees the
             // raw `output` in the tool message.
+            // The log keeps the same rule: only printable chars are recorded.
             let printable = output
                 .chars()
                 .filter(|c| !c.is_control())
@@ -411,49 +414,50 @@ async fn repl(
             Ok(line) if line.trim() == "/exit" => break,
             Ok(line) if line.trim() == "/reset" => {
                 messages = vec![json!({ "role": "system", "content": system })];
-                println!("{}", "conversation reset".dimmed());
+                theme::note(&"conversation reset".dimmed().to_string());
             }
             Ok(line) if line.trim() == "/compact" => {
                 let before = messages.len();
                 let total = context_size(&messages);
                 if compact(ep, &mut messages, cfg.max_chars, cfg.temp, true).await {
-                    println!(
-                        "{}",
-                        format!(
+                    theme::note(
+                        &format!(
                             "conversation compacted: {before} > {} messages, {} > {} bytes",
                             messages.len(),
                             total,
                             context_size(&messages),
                         )
                         .dimmed()
+                        .to_string(),
                     );
                 } else {
-                    println!("{}", "nothing to compact".dimmed());
+                    theme::note(&"nothing to compact".dimmed().to_string());
                 }
             }
             Ok(line) if line.trim() == "/help" => {
-                println!(
+                theme::note(&format!(
                     "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
                     editor::editor_command().0.to_string_lossy(),
                     history.display()
-                );
+                ));
             }
             Ok(line) if line.trim().starts_with("/task") => {
                 let name = line.trim().strip_prefix("/task").unwrap_or("").trim();
                 if name.is_empty() {
-                    println!(
-                        "{}",
-                        format!(
+                    theme::note(
+                        &format!(
                             "usage: /task <name>; available: {}",
                             prompt::task_names().join(", ")
                         )
                         .dimmed()
+                        .to_string(),
                     );
                 } else {
                     match prompt::task_text(name) {
                         Some(text) => {
                             theme::close();
                             messages.push(json!({ "role": "user", "content": text }));
+                            log::write(&format!("{}: {text}\n", username));
                             turn(ep, &mut messages, cfg).await?;
                         }
                         None => {
@@ -462,7 +466,7 @@ async fn repl(
                                 || format!("no such task: {name}"),
                                 |s| format!("no such task: {name} -- did you mean `{s}`?"),
                             );
-                            println!("{}", hint.red())
+                            theme::note(&hint.red().to_string());
                         }
                     }
                 }
@@ -470,7 +474,7 @@ async fn repl(
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
                 theme::close();
-
+                log::write(&format!("{}: {line}\n", username));
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, cfg).await?;
             }
@@ -482,7 +486,7 @@ async fn repl(
                 None => break,
             },
             Err(ReadlineError::Eof) => break,
-            Err(err) => eprintln!("{}", format!("{err}").red()),
+            Err(err) => theme::note(&format!("{err}").red().to_string()),
         }
     }
     editor.save_history(history)?;
@@ -545,7 +549,15 @@ async fn run() -> Result<()> {
         },
     ));
     let temp = PathBuf::from(&cli.temp_dir);
-    std::fs::create_dir_all(&temp)?;
+    // One file per session, installed before anything is printed, so the whole
+    // conversation lands in it.
+    if let Some(root) = log::sessions_root() {
+        let name = log::session_name(&cli.user);
+        match log::Recorder::new(&root, &name) {
+            Ok(recorder) => log::install(recorder),
+            Err(err) => eprintln!("{}", format!("cannot open session log: {err}").red()),
+        }
+    }
     let history = xabraw_path("prompt_history.txt", &cli.history)?;
     ensure_file(&history, "")?;
     ensure_file(

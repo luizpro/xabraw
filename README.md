@@ -92,8 +92,14 @@ Every flag is also readable from the environment (clap `env` support):
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` (seconds a tool call may run before it is killed) |
-| `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no automatic compaction; assumes a 256k-context provider) |
+
+## Session logs
+
+Every session writes itself to `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>.txt`,
+named after its start time: the conversation as the user saw it (labels, voices
+and notes included), with the colours and every other control char stripped out.
+The log is best effort; a failure to write it never interrupts the conversation.
 
 ## Tools
 

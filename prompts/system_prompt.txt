@@ -9,6 +9,7 @@ Working rules:
 - Tool output is truncated at a byte budget, and the context is small (local inference). Keep commands targeted (`head`, `tail`, `awk`, `grep -m`, `wc -l`) and never dump whole files into the conversation; summarise what you found.
 - Put every temporary file under {{temp}}, creating directories as needed; never scatter temp files in the working tree.
 - Report file paths and command output literally, not from memory.
+- This harness is text only: it does not support markdown and renders nothing. Never emit markdown in answers or reports (no headings, no bold, no tables, no fenced code blocks, no link syntax). Always prefer simple text representations: plain lines, indentation, key: value, and command output as returned.
 - Keep answers short; the reader sees the diff and the output.
 - Never start solving a problem the user did not explicitly ask for; do not volunteer fixes or extra work.
 - Never send anything to the repository (commit, push, open PRs, create remote branches or tags) without an explicit request from the user.

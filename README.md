@@ -131,3 +131,9 @@ all on screen.
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor keys), `colored`
 (output), `serde`/`serde_json` (payloads), `dirs` (home directory).
+
+
+## Prompts
+
+The system prompt is bundled and written to the config directory on first run;
+edit it there to customise the agent. The compaction prompt works the same way.

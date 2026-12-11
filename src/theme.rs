@@ -175,13 +175,11 @@ pub fn newline(voice: Voice) {
     with(|printer| printer.newline(voice))
 }
 
-
 /// Close whatever line the printer has open, if any: [`note`] uses this so a
 /// dim note never shares a line with the voice before it.
 pub fn close() {
     with(Printer::close)
 }
-
 
 /// Dim text on its own line: closes the line the previous voice left open,
 /// so a note never shares a line with another voice.

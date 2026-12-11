@@ -67,10 +67,12 @@ xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 
 The prompt shows the username, the working directory (relative to `~`) and the
 current git branch: `username path branch >`, rebuilt after every turn.
-The REPL understands four lines of its own: `/help`, `/reset` (drops the
+The REPL understands five lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
-summary of the middle of the conversation and keeps the system prompt) and
-`/exit`. Every other line is a turn.
+summary of the middle of the conversation and keeps the system prompt),
+`/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
+conversation immediately; Tab completes the task names, unknown names get a
+did-you-mean suggestion) and `/exit`.
 `Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
 default) in a temp file and re-loads the edited text into the prompt; `Ctrl-Q`
 leaves the REPL.
@@ -104,9 +106,13 @@ cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no
 duplication, and binary files can only reach the context through a unix tool
 (`file`, `strings`, `od`, `wc -c`) rather than a raw dump.
 
-Tool output is clipped at `--max-tool-bytes` (16384 by default). Malformed JSON
-arguments come back to the model as an error naming the tool and the parse
-failure, instead of being silently read as an empty object.
+Tool output is clipped at `--max-tool-bytes` (16384 by default), shown with
+only printable chars: control chars (bell, escapes, cursor moves) never
+reach the terminal, though the model still sees the raw output.
+
+Malformed JSON arguments come back to the model as an error naming the
+tool and the parse failure, instead of being silently read as an empty
+object.
 
 ## FAQ
 

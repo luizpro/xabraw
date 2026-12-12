@@ -1,6 +1,7 @@
 mod client;
 mod editor;
 mod editor_helper;
+mod log;
 mod prompt;
 mod theme;
 mod tools;
@@ -106,12 +107,16 @@ enum Command {
     Run { prompt: Vec<String> },
     /// Print the resolved configuration.
     Config,
-    /// Print the system prompt (resolved temp dir, --system extras included) and exit.
+    /// Print the bundled template system prompt (raw, `{{vars}}` intact) and exit.
     Prompt,
     /// Run one tool locally: tool <shell> <json-args>
     Tool { name: String, args: String },
-    /// Delete every temp file left in the temp dir.
-    Cleanup,
+    /// Delete the temp files of this session, or of every session with `--all`.
+    Cleanup {
+        /// Clean every session subdir of the temp root, not just this session.
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 /// Default temp dir: `$HOME/.xabraw_temp_files`.
@@ -121,6 +126,11 @@ fn temp_dir_default() -> String {
         .join(".xabraw_temp_files")
         .to_string_lossy()
         .into_owned()
+}
+/// The temp dir of this session: the temp root plus one subdir per session,
+/// named like the session log, so parallel instances never mix their files.
+fn temp_dir(cli: &Cli) -> PathBuf {
+    PathBuf::from(&cli.temp_dir).join(log::session_name(&cli.user))
 }
 fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
@@ -304,13 +314,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         theme::note(&ctx);
         theme::close();
         if truncated {
-            eprintln!(
-                "{}",
-                "[answer hit --max-tokens; raise it for long output]".yellow()
+            theme::note(
+                &"[answer hit --max-tokens; raise it for long output]"
+                    .yellow()
+                    .to_string(),
             );
         }
         if interrupted {
-            eprintln!("{}", "[generation interrupted]".red());
+            theme::note(&"[generation interrupted]".red().to_string());
             messages.push(json!({
                 "role": "assistant",
                 "content": format!("{content}\n[generation interrupted by user]"),
@@ -333,7 +344,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         match left.checked_sub(1) {
             Some(next) => left = next,
             None => {
-                eprintln!("{}", "[tool round limit reached]".red());
+                theme::note(&"[tool round limit reached]".red().to_string());
                 calls.iter().for_each(|call| {
                     messages.push(json!({
                         "role": "tool",
@@ -355,7 +366,15 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            for line in output.lines() {
+            // Only printable chars ever reach the terminal: control chars (bell, escapes,
+            // cursor moves) stay out of the display; the model still sees the
+            // raw `output` in the tool message.
+            // The log keeps the same rule: only printable chars are recorded.
+            let printable = output
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>();
+            for line in printable.lines() {
                 theme::unlabeled(Voice::Shell, line);
             }
             theme::note(&format!(
@@ -404,37 +423,67 @@ async fn repl(
             Ok(line) if line.trim() == "/exit" => break,
             Ok(line) if line.trim() == "/reset" => {
                 messages = vec![json!({ "role": "system", "content": system })];
-                println!("{}", "conversation reset".dimmed());
+                theme::note(&"conversation reset".dimmed().to_string());
             }
             Ok(line) if line.trim() == "/compact" => {
                 let before = messages.len();
                 let total = context_size(&messages);
                 if compact(ep, &mut messages, cfg.max_chars, cfg.temp, true).await {
-                    println!(
-                        "{}",
-                        format!(
+                    theme::note(
+                        &format!(
                             "conversation compacted: {before} > {} messages, {} > {} bytes",
                             messages.len(),
                             total,
                             context_size(&messages),
                         )
                         .dimmed()
+                        .to_string(),
                     );
                 } else {
-                    println!("{}", "nothing to compact".dimmed());
+                    theme::note(&"nothing to compact".dimmed().to_string());
                 }
             }
             Ok(line) if line.trim() == "/help" => {
-                println!(
-                    "/help  /reset  /compact  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                theme::note(&format!(
+                    "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
                     editor::editor_command().0.to_string_lossy(),
                     history.display()
-                );
+                ));
+            }
+            Ok(line) if line.trim().starts_with("/task") => {
+                let name = line.trim().strip_prefix("/task").unwrap_or("").trim();
+                if name.is_empty() {
+                    theme::note(
+                        &format!(
+                            "usage: /task <name>; available: {}",
+                            prompt::task_names().join(", ")
+                        )
+                        .dimmed()
+                        .to_string(),
+                    );
+                } else {
+                    match prompt::task_text(name) {
+                        Some(text) => {
+                            theme::close();
+                            messages.push(json!({ "role": "user", "content": text }));
+                            log::write(&format!("{}: {text}\n", username));
+                            turn(ep, &mut messages, cfg).await?;
+                        }
+                        None => {
+                            let suggestion = prompt::task_suggestion(name);
+                            let hint = suggestion.map_or_else(
+                                || format!("no such task: {name}"),
+                                |s| format!("no such task: {name} -- did you mean `{s}`?"),
+                            );
+                            theme::note(&hint.red().to_string());
+                        }
+                    }
+                }
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;
                 theme::close();
-
+                log::write(&format!("{}: {line}\n", username));
                 messages.push(json!({ "role": "user", "content": line }));
                 turn(ep, &mut messages, cfg).await?;
             }
@@ -446,7 +495,7 @@ async fn repl(
                 None => break,
             },
             Err(ReadlineError::Eof) => break,
-            Err(err) => eprintln!("{}", format!("{err}").red()),
+            Err(err) => theme::note(&format!("{err}").red().to_string()),
         }
     }
     editor.save_history(history)?;
@@ -508,8 +557,17 @@ async fn run() -> Result<()> {
             shell: "$ ".into(),
         },
     ));
-    let temp = PathBuf::from(&cli.temp_dir);
+    let temp = temp_dir(&cli);
     std::fs::create_dir_all(&temp)?;
+    // One file per session, installed before anything is printed, so the whole
+    // conversation lands in it.
+    if let Some(root) = log::sessions_root() {
+        let name = log::session_name(&cli.user);
+        match log::Recorder::new(&root, &name) {
+            Ok(recorder) => log::install(recorder),
+            Err(err) => eprintln!("{}", format!("cannot open session log: {err}").red()),
+        }
+    }
     let history = xabraw_path("prompt_history.txt", &cli.history)?;
     ensure_file(&history, "")?;
     ensure_file(
@@ -520,6 +578,9 @@ async fn run() -> Result<()> {
         &xabraw_path("compaction_prompt.txt", &None)?,
         &prompt::compaction(&temp),
     )?;
+    let tasks = prompt::tasks_dir().ok_or("HOME is not set; cannot create the tasks dir")?;
+    std::fs::create_dir_all(&tasks)?;
+    ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,
@@ -552,7 +613,14 @@ async fn run() -> Result<()> {
                 "cwd": std::env::current_dir()?,
             }))?
         ),
-        Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)?),
+        Some(Command::Prompt) => {
+            let mut out = prompt::SYSTEM_TEMPLATE.to_string();
+            for line in cli.system.iter().filter(|l| !l.trim().is_empty()) {
+                out.push('\n');
+                out.push_str(line);
+            }
+            println!("{out}");
+        }
         Some(Command::Tool { name, args }) => {
             let (output, _) = tools::exec(
                 &name,
@@ -563,7 +631,7 @@ async fn run() -> Result<()> {
             .await;
             println!("{}", output);
         }
-        Some(Command::Cleanup) => {
+        Some(Command::Cleanup { all }) => {
             let mut removed = 0usize;
             if temp.is_dir() {
                 for entry in std::fs::read_dir(&temp)? {
@@ -575,6 +643,25 @@ async fn run() -> Result<()> {
                 }
             }
             println!("removed {} temp file(s) from {}", removed, temp.display());
+            if all {
+                let root = PathBuf::from(&cli.temp_dir);
+                let mut more = 0usize;
+                if root.is_dir() {
+                    for entry in std::fs::read_dir(&root)? {
+                        let path = entry?.path();
+                        if path.is_dir() && path != temp {
+                            for entry in std::fs::read_dir(&path)? {
+                                let path = entry?.path();
+                                if path.is_file() {
+                                    std::fs::remove_file(&path)?;
+                                    more += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                println!("removed {} more temp file(s) from other sessions", more);
+            }
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");

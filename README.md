@@ -60,6 +60,7 @@ cargo install --path .
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
 xabraw config               # resolved configuration, as JSON
+xabraw chat "prompt"        # REPL; with a prompt, a single turn instead
 xabraw cleanup [--all]       # delete this session's temp files (`--all`: every session)
 xabraw prompt               # the bundled template system prompt (raw, `{{vars}}` intact)
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
@@ -85,6 +86,10 @@ Every flag is also readable from the environment (clap `env` support):
 | `--model` | `XABRAW_MODEL` | `Qwen4-35B-A3B-Ultra.strata` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
+| `--color-user` | `XABRAW_COLOR_USER` | ANSI colour of the `user` voice; `green` |
+| `--color-think` | `XABRAW_COLOR_THINK` | ANSI colour of the `think` voice; `magenta` |
+| `--color-model` | `XABRAW_COLOR_MODEL` | ANSI colour of the `model` voice; `cyan` |
+| `--color-shell` | `XABRAW_COLOR_SHELL` | ANSI colour of the `shell` voice; `yellow` |
 | `--user` | `USER` (native) | REPL prompt name (`username path branch >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files`, subdivided per session in a `<user>-<start time>` subdir |
@@ -120,6 +125,16 @@ Malformed JSON arguments come back to the model as an error naming the
 tool and the parse failure, instead of being silently read as an empty
 object.
 
+## Output
+
+The conversation is printed in four voices — `user`, `think`, `model` and
+`shell` — each with its own ANSI colour (`--color-*`) and a bold label; a voice
+never shares a line with another one. Tool output arrives unlabeled (the `$`
+only marks the command, never what it printed), followed by a note with the
+friendly elapsed time, the exit status and the round counter
+(`(2s, exit 0, 1/3)`). Before each request, a note carries the current context
+size in human-readable units.
+
 ## FAQ
 
 **How do I select between models?** Just command arguments, per invocation, e.g.
@@ -142,4 +157,11 @@ all on screen.
 
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor keys), `colored`
-(output), `serde`/`serde_json` (payloads), `dirs` (home directory).
+(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff` (tool
+elapsed time) and `humansize` (context size note).
+
+
+## Prompts
+
+The system prompt is bundled and written to the config directory on first run;
+edit it there to customise the agent. The compaction prompt works the same way.

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use colored::{Color, Colorize};
 
-const SYSTEM_TEMPLATE: &str = include_str!("../prompts/system_prompt.txt");
+pub const SYSTEM_TEMPLATE: &str = include_str!("../prompts/system_prompt.txt");
 pub const COMPACTION_TEMPLATE: &str = include_str!("../prompts/compaction_prompt.txt");
 
 /// `~/.config/xabraw`, or `home/xabraw` when the config convention is missing.

@@ -65,32 +65,163 @@ async fn shell(args: &Value, max_bytes: usize, timeout: Duration) -> (String, i3
     let Some(command) = args.get("command").and_then(Value::as_str) else {
         return ("error: shell needs a `command`".into(), 1);
     };
-    let command = command.to_string();
-    let spawned = Command::new("sh")
+    // `sh` leads a fresh process group, so the group kill takes the ordinary
+    // tree down. A child that called `setsid()` leaves the group, so the shell
+    // also sweeps its own descendants through `/proc` before it dies: the sweep
+    // walks DOWN from `$$` (this very `sh`), so the shell itself and every
+    // ancestor -- xabraw, the harness, the session's login shell -- are never
+    // signalled and the agent's own chain always survives. Silent: nothing it
+    // prints ever reaches the model.
+    let guarded = format!(
+        "{SWEEP}
+{command}
+_status=$?
+_sweep
+exit $_status"
+    );
+    let mut child = match Command::new("sh")
         .arg("-c")
-        .arg(command)
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(timeout, spawned).await;
-    match output {
-        // Timed out: the future (and its child, thanks to `kill_on_drop`) drops.
+        .arg(guarded)
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(err) => return (format!("error: shell: {err}"), 1),
+    };
+    let Some(pid) = child.id() else {
+        let _ = child.start_kill();
+        return ("error: shell: cannot read pid".into(), 1);
+    };
+    let mut out = child.stdout.take().expect("stdout piped");
+    let mut err = child.stderr.take().expect("stderr piped");
+    let mut out_buf = Vec::new();
+    let mut err_buf = Vec::new();
+    // The call ends when both pipes close and `sh` exits, or at the timeout.
+    let outcome = tokio::time::timeout(timeout, async {
+        let read_out = tokio::io::AsyncReadExt::read_to_end(&mut out, &mut out_buf);
+        let read_err = tokio::io::AsyncReadExt::read_to_end(&mut err, &mut err_buf);
+        let _ = tokio::join!(read_out, read_err);
+        child.wait().await
+    })
+    .await;
+    // Kill the group whatever happened: a daemon still holding the pipes would
+    // otherwise survive the call, `setsid()` children included. If the group
+    // kill reports "no such process", the pid was recycled before the kill ran
+    // and the group now belongs to someone else -- possibly the agent itself --
+    // so the kill is abandoned instead of firing at a recycled pid.
+    if kill_tree(pid).await {
+        sweep_tree(pid);
+    }
+    let (text, code) = match outcome {
         Err(_) => (
             format!("error: shell killed after {}s (timeout)", timeout.as_secs()),
             124,
         ),
-        Ok(Err(e)) => (format!("error: shell: {e}"), 1),
-        Ok(Ok(out)) => {
-            let code = out.status.code().unwrap_or(-1);
-            let text = [
-                String::from_utf8_lossy(&out.stdout).into_owned(),
-                String::from_utf8_lossy(&out.stderr).into_owned(),
-            ]
-            .concat();
-            (clipped(text, max_bytes), code)
+        Ok(Err(err)) => (format!("error: shell: {err}"), 1),
+        Ok(Ok(status)) => {
+            let body = [out_buf, err_buf]
+                .into_iter()
+                .map(|buf| String::from_utf8_lossy(&buf).into_owned())
+                .collect::<Vec<_>>()
+                .concat();
+            (body, status.code().unwrap_or(-1))
         }
-    }
+    };
+    (clipped(text, max_bytes), code)
 }
 
+/// POSIX shell function that kills the descendants of the `sh -c` that runs
+/// it, read from `/proc`. The root is `$$`, this very shell: it and every
+/// ancestor -- xabraw, the harness, the session's login shell -- are never
+/// signalled, so the agent's own chain always survives whatever a tool call
+/// spawns. One pass over `/proc/<pid>/task/<pid>/children` lists only direct
+/// children, so the sweep walks down level by level: each pass kills the set
+/// it finds and recurses into each member, catching grandchildren and deeper
+/// trees, a `setsid()` child that left the process group included. The seen
+/// set keeps a child that keeps spawning children during the sweep from
+/// looping forever. Silent: nothing it prints ever reaches the model.
+const SWEEP: &str = r#"
+_sweep() {
+  _seen=" "
+  _sweep_level "$$"
+}
+_sweep_level() {
+  _root=$1
+  _now=""
+  for _d in /proc/[0-9]*/task/[0-9]*/children; do
+    case "$_d" in
+      "/proc/$_root/task/$_root/children") ;;
+      *) continue ;;
+    esac
+    for _c in $(cat "$_d" 2>/dev/null); do
+      case "$_seen" in *" $_c "*) ;; *) _now="$_now $_c";; esac
+    done
+  done
+  [ -z "$_now" ] && return
+  _seen="$_seen$_now "
+  for _c in $_now; do
+    kill -9 "$_c" 2>/dev/null
+    _sweep_level "$_c"
+  done
+}
+"#;
+
+/// Kill the whole process group led by `pid` (the leader is `pid` itself,
+/// thanks to `process_group(0)`). Returns false when the group kill reports
+/// "no such process": between `sh` exiting and the kill running its pid may
+/// already have been recycled by another process, and killing that group
+/// would risk a tree that is not the tool's -- possibly the agent's own.
+async fn kill_tree(pid: u32) -> bool {
+    let out = Command::new("kill")
+        .args(["-KILL", &format!("-{pid}")])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .await;
+    match out {
+        Ok(out) if out.status.code() != Some(0) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("no such process") || err.contains("ESRCH") {
+                return false;
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Direct and transitive children of `pid`, read from `/proc/<pid>/task/<pid>/children`.
+fn descendants(pid: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut queue = vec![pid];
+    while let Some(pid) = queue.pop() {
+        let Ok(children) = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        else {
+            continue;
+        };
+        for child in children.split_whitespace().filter_map(|s| s.parse().ok()) {
+            found.push(child);
+            queue.push(child);
+        }
+    }
+    found
+}
+
+/// The `/proc` half of `kill_tree`: sweep the descendants of a live `pid`,
+/// which catches a child that called `setsid()` and left the group. Silent.
+fn sweep_tree(pid: u32) {
+    for child in descendants(pid) {
+        drop(
+            Command::new("kill")
+                .args(["-KILL", &child.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status(),
+        );
+    }
+}
 fn clipped(text: String, max_bytes: usize) -> String {
     if text.len() > max_bytes {
         let cut = text.floor_char_boundary(max_bytes);

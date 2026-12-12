@@ -60,16 +60,19 @@ cargo install --path .
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
 xabraw config               # resolved configuration, as JSON
-xabraw cleanup              # delete every temp file left in the temp dir
-xabraw prompt               # the resolved system prompt
+xabraw cleanup [--all]       # delete this session's temp files (`--all`: every session)
+xabraw prompt               # the bundled template system prompt (raw, `{{vars}}` intact)
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
-The prompt shows the username: `username >`.
-The REPL understands four lines of its own: `/help`, `/reset` (drops the
+The prompt shows the username, the working directory (relative to `~`) and the
+current git branch: `username path branch >`, rebuilt after every turn.
+The REPL understands five lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
-summary of the middle of the conversation and keeps the system prompt) and
-`/exit`. Every other line is a turn.
+summary of the middle of the conversation and keeps the system prompt),
+`/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
+conversation immediately; Tab completes the task names, unknown names get a
+did-you-mean suggestion) and `/exit`.
 `Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
 default) in a temp file and re-loads the edited text into the prompt; `Ctrl-Q`
 leaves the REPL.
@@ -82,30 +85,40 @@ Every flag is also readable from the environment (clap `env` support):
 | `--model` | `XABRAW_MODEL` | `Qwen4-35B-A3B-Ultra.strata` |
 | `--api-key` | `XABRAW_API_KEY` | bearer token, off when absent |
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
-| `--user` | `USER` (native) | REPL prompt name (`username >`); default `user` |
+| `--user` | `USER` (native) | REPL prompt name (`username path branch >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
-| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files` |
+| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files`, subdivided per session in a `<user>-<start time>` subdir |
 | `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` (seconds a tool call may run before it is killed) |
-| `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no automatic compaction; assumes a 256k-context provider) |
+
+## Session logs
+
+Every session writes itself to `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>.txt`,
+named after its start time: the conversation as the user saw it (labels, voices
+and notes included), with the colours and every other control char stripped out.
+The log is best effort; a failure to write it never interrupts the conversation.
 
 ## Tools
 
 Only one, advertised to the model as a function:
 
-- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124.
+- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124; the kill takes the whole tree the command spawned -- descendants included, `setsid()` ones too -- and never the agent's own processes.
 
 There is no dedicated read or write tool on purpose: `cat`, `sed -n`, `grep`
 cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no
 duplication, and binary files can only reach the context through a unix tool
 (`file`, `strings`, `od`, `wc -c`) rather than a raw dump.
 
-Tool output is clipped at `--max-tool-bytes` (16384 by default). Malformed JSON
-arguments come back to the model as an error naming the tool and the parse
-failure, instead of being silently read as an empty object.
+Tool output is clipped at `--max-tool-bytes` (16384 by default), shown with
+only printable chars: control chars (bell, escapes, cursor moves) never
+reach the terminal, though the model still sees the raw output.
+
+Malformed JSON arguments come back to the model as an error naming the
+tool and the parse failure, instead of being silently read as an empty
+object.
 
 ## FAQ
 

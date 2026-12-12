@@ -1,0 +1,97 @@
+//! Session log: every session is saved as `$HOME/.xabraw_sessions/<user>-<start time>.txt`,
+//! holding the conversation exactly as it was printed for the user: the same text
+//! and the same labels, with the colours and every other control char stripped out.
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Session logs dir: `$HOME/.xabraw_sessions`.
+pub fn sessions_root() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".xabraw_sessions"))
+}
+
+/// The name of one session: `<username>-<yyyy_mm_dd_hh_mm_ss>`, so the sessions
+/// of a user keep their order and never collide.
+pub fn session_name(user: &str) -> String {
+    format!(
+        "{}-{}",
+        user,
+        jiff::Timestamp::now().strftime("%Y_%m_%d_%H_%M_%S")
+    )
+}
+
+/// Drop everything the terminal needs to draw: ANSI escape sequences and the
+/// control chars left over. Newlines and tabs belong to the text and stay.
+fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            if c == '\n' || c == '\t' || !c.is_control() {
+                out.push(c);
+            }
+            continue;
+        }
+        // An escape follows: drop it whole. `CSI` runs until its final byte,
+        // any other escape is a single char.
+        match chars.next() {
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    out
+}
+
+/// A plain-text mirror of the printer: the same lines, without colours or any
+/// other control char. Installed by [`crate::main`] next to the printer.
+pub struct Recorder {
+    file: RefCell<Option<std::fs::File>>,
+}
+
+impl Recorder {
+    /// Create the session file `<dir>/<name>.txt`; creates the dir when missing.
+    pub fn new(dir: &Path, name: &str) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(format!("{name}.txt")))?;
+        Ok(Self {
+            file: RefCell::new(Some(file)),
+        })
+    }
+
+    /// Append `text` to the session file, best effort: a failing log never
+    /// interrupts the conversation.
+    fn append(&self, text: &str) {
+        if let Some(file) = self.file.borrow_mut().as_mut() {
+            let _ = file.write_all(printable(text).as_bytes());
+            let _ = file.flush();
+        }
+    }
+}
+
+thread_local! {
+    static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
+}
+
+/// Install the recorder for this session.
+pub fn install(recorder: Recorder) {
+    RECORDER.with(|slot| *slot.borrow_mut() = Some(recorder));
+}
+
+/// Record `text` on the session file (no newline added).
+pub fn write(text: &str) {
+    RECORDER.with(|slot| {
+        if let Some(recorder) = slot.borrow().as_ref() {
+            recorder.append(text);
+        }
+    });
+}

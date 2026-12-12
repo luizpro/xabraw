@@ -8,7 +8,7 @@ use colored::{Color, Colorize};
 /// The four voices of a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice {
-    /// What the user typed at `user >`.
+    /// What the user typed at the prompt.
     /// The model's reasoning.
     Think,
     /// The model's answer.
@@ -82,6 +82,7 @@ impl Printer {
     /// Print `text` in `voice` on the current line, without touching the
     /// label nor the line state.
     fn print(&self, voice: Voice, text: &str) {
+        crate::log::write(text);
         print!("{}", self.styled(voice, text));
         let _ = std::io::stdout().flush();
     }
@@ -92,7 +93,11 @@ impl Printer {
         if text.is_empty() {
             return;
         }
+        let fresh = self.open.borrow().is_none();
         self.open(voice);
+        if fresh {
+            crate::log::write(&self.labels.label(voice));
+        }
         self.print(voice, text);
     }
 
@@ -126,6 +131,7 @@ impl Printer {
         if self.open.borrow().is_some() {
             *self.open.borrow_mut() = None;
             println!();
+            crate::log::write("\n");
             let _ = std::io::stdout().flush();
         }
     }
@@ -175,18 +181,19 @@ pub fn newline(voice: Voice) {
     with(|printer| printer.newline(voice))
 }
 
-
 /// Close whatever line the printer has open, if any: [`note`] uses this so a
 /// dim note never shares a line with the voice before it.
 pub fn close() {
     with(Printer::close)
 }
 
-
 /// Dim text on its own line: closes the line the previous voice left open,
 /// so a note never shares a line with another voice.
 pub fn note(text: &str) {
     close();
+    if !text.is_empty() {
+        crate::log::write(&format!("{text}\n"));
+    }
     if text.is_empty() {
         return;
     }

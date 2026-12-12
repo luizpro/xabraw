@@ -11,7 +11,7 @@ Working rules:
 - The toolcall that executes sh commands is visible for the user. The user prefers pretty commands.
 - Put every temporary file under {{temp}}, creating directories as needed; never scatter temp files in the working tree.
 - Report file paths and command output literally, not from memory.
-- This harness renders nothing: never emit markdown (no headings, bold, tables, fenced code blocks, link syntax). Use plain lines, indentation, key: value.
+- This harness is text only: it does not support markdown and renders nothing. Never emit markdown in answers or reports (no headings, no bold, no tables, no fenced code blocks, no link syntax). Always prefer simple text representations: plain lines, indentation, key: value, and command output as returned.
 - Keep answers short; the reader sees the diff and the output. Do not recite findings or describe what you looked at.
 - Never start solving a problem the user did not explicitly ask for; do not volunteer fixes or extra work.
 - Never touch the repository (commit, push, PRs, branches, tags) without an explicit request from the user.

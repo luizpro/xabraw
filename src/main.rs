@@ -107,12 +107,16 @@ enum Command {
     Run { prompt: Vec<String> },
     /// Print the resolved configuration.
     Config,
-    /// Print the system prompt (resolved temp dir, --system extras included) and exit.
+    /// Print the bundled template system prompt (raw, `{{vars}}` intact) and exit.
     Prompt,
     /// Run one tool locally: tool <shell> <json-args>
     Tool { name: String, args: String },
-    /// Delete every temp file left in the temp dir.
-    Cleanup,
+    /// Delete the temp files of this session, or of every session with `--all`.
+    Cleanup {
+        /// Clean every session subdir of the temp root, not just this session.
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 /// Default temp dir: `$HOME/.xabraw_temp_files`.
@@ -122,6 +126,11 @@ fn temp_dir_default() -> String {
         .join(".xabraw_temp_files")
         .to_string_lossy()
         .into_owned()
+}
+/// The temp dir of this session: the temp root plus one subdir per session,
+/// named like the session log, so parallel instances never mix their files.
+fn temp_dir(cli: &Cli) -> PathBuf {
+    PathBuf::from(&cli.temp_dir).join(log::session_name(&cli.user))
 }
 fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
@@ -548,7 +557,8 @@ async fn run() -> Result<()> {
             shell: "$ ".into(),
         },
     ));
-    let temp = PathBuf::from(&cli.temp_dir);
+    let temp = temp_dir(&cli);
+    std::fs::create_dir_all(&temp)?;
     // One file per session, installed before anything is printed, so the whole
     // conversation lands in it.
     if let Some(root) = log::sessions_root() {
@@ -603,7 +613,14 @@ async fn run() -> Result<()> {
                 "cwd": std::env::current_dir()?,
             }))?
         ),
-        Some(Command::Prompt) => println!("{}", system_prompt(&cli.system, &temp)?),
+        Some(Command::Prompt) => {
+            let mut out = prompt::SYSTEM_TEMPLATE.to_string();
+            for line in cli.system.iter().filter(|l| !l.trim().is_empty()) {
+                out.push('\n');
+                out.push_str(line);
+            }
+            println!("{out}");
+        }
         Some(Command::Tool { name, args }) => {
             let (output, _) = tools::exec(
                 &name,
@@ -614,7 +631,7 @@ async fn run() -> Result<()> {
             .await;
             println!("{}", output);
         }
-        Some(Command::Cleanup) => {
+        Some(Command::Cleanup { all }) => {
             let mut removed = 0usize;
             if temp.is_dir() {
                 for entry in std::fs::read_dir(&temp)? {
@@ -626,6 +643,25 @@ async fn run() -> Result<()> {
                 }
             }
             println!("removed {} temp file(s) from {}", removed, temp.display());
+            if all {
+                let root = PathBuf::from(&cli.temp_dir);
+                let mut more = 0usize;
+                if root.is_dir() {
+                    for entry in std::fs::read_dir(&root)? {
+                        let path = entry?.path();
+                        if path.is_dir() && path != temp {
+                            for entry in std::fs::read_dir(&path)? {
+                                let path = entry?.path();
+                                if path.is_file() {
+                                    std::fs::remove_file(&path)?;
+                                    more += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                println!("removed {} more temp file(s) from other sessions", more);
+            }
         }
         Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");

@@ -60,8 +60,8 @@ cargo install --path .
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
 xabraw config               # resolved configuration, as JSON
-xabraw cleanup              # delete every temp file left in the temp dir
-xabraw prompt               # the resolved system prompt
+xabraw cleanup [--all]       # delete this session's temp files (`--all`: every session)
+xabraw prompt               # the bundled template system prompt (raw, `{{vars}}` intact)
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
@@ -87,7 +87,7 @@ Every flag is also readable from the environment (clap `env` support):
 | `--auth-user` / `--auth-pass` | `XABRAW_AUTH_USER` / `XABRAW_AUTH_PASS` | basic auth, off unless both are set |
 | `--user` | `USER` (native) | REPL prompt name (`username path branch >`); default `user` |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
-| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files` |
+| `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files`, subdivided per session in a `<user>-<start time>` subdir |
 | `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
@@ -105,7 +105,7 @@ The log is best effort; a failure to write it never interrupts the conversation.
 
 Only one, advertised to the model as a function:
 
-- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124.
+- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124; the kill takes the whole tree the command spawned -- descendants included, `setsid()` ones too -- and never the agent's own processes.
 
 There is no dedicated read or write tool on purpose: `cat`, `sed -n`, `grep`
 cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no

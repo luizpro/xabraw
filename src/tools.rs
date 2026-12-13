@@ -121,11 +121,18 @@ exit $_status"
         ),
         Ok(Err(err)) => (format!("error: shell: {err}"), 1),
         Ok(Ok(status)) => {
-            let body = [out_buf, err_buf]
-                .into_iter()
-                .map(|buf| String::from_utf8_lossy(&buf).into_owned())
-                .collect::<Vec<_>>()
-                .concat();
+            // Each stream is clipped on half the budget: one busy stream can
+            // no longer push all of stderr out of the kept window, and the
+            // two are joined by a newline so the boundary stays readable.
+            // `max_bytes` 0 keeps both whole, as the flag documents.
+            let keep = max_bytes / 2;
+            let out = clipped(String::from_utf8_lossy(&out_buf).into_owned(), keep);
+            let err = clipped(String::from_utf8_lossy(&err_buf).into_owned(), keep);
+            let body = match (out.is_empty(), err.is_empty()) {
+                (true, _) => out,
+                (_, true) => err,
+                _ => format!("{out}\n{err}"),
+            };
             (body, status.code().unwrap_or(-1))
         }
     };

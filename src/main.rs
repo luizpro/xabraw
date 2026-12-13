@@ -487,7 +487,13 @@ async fn repl(
                 theme::close();
                 log::write(&format!("{}: {line}\n", username));
                 messages.push(json!({ "role": "user", "content": line }));
-                turn(ep, &mut messages, cfg).await?;
+                // A failed turn does not end the session: the history is saved
+                // before the error is reported, so a request error (network
+                // blip, 4xx, malformed stream) keeps every line typed here.
+                if let Err(err) = turn(ep, &mut messages, cfg).await {
+                    editor.save_history(history).ok();
+                    theme::note(&format!("{err}").red().to_string());
+                }
             }
             Err(ReadlineError::Interrupted) => match editor::take_requests().pop() {
                 Some(editor::Request(line)) => pending = edit_line(temp, line).await?,

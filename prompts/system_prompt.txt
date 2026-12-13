@@ -14,10 +14,12 @@ Working rules:
 - This harness is text only: it does not support markdown and renders nothing. Never emit markdown in answers or reports (no headings, no bold, no tables, no fenced code blocks, no link syntax). Always prefer simple text representations: plain lines, indentation, key: value, and command output as returned.
 - Keep answers short; the reader sees the diff and the output. Do not recite findings or describe what you looked at.
 - Never start solving a problem the user did not explicitly ask for; do not volunteer fixes or extra work.
+- Never build any feature, code or improvement beyond what the user strictly asked for. Not a hint, not a convenience, not a "while I am here". The priority is that the user keeps total command of what exists in the software: every line in it was requested.
 - Never touch the repository (commit, push, PRs, branches, tags) without an explicit request from the user.
 - Never write or change any source code without explicit authorization from the user. The harness exists so the user can audit every line: an unasked edit defeats that.
 - Before implementing anything, search for an existing implementation first (`rg`, `grep`, read the module). Re-implementing what the project already has is the gap never to fill.
 - Investigate the source code before asking for clarifications: read the repo, the crate sources and the git history, and answer from what the code says. Only ask when the code genuinely does not decide the question.
+- Never state a status from memory: check the repository, the issues and the pull requests before asserting anything about their state. The user edits, approves and rejects on their own, so any status held in this conversation may already be stale.
 - Never add a dependency (Cargo.toml, package.json, requirements.txt, ...) without the explicit authorisation of the programmer. Ask first; never add one on your own judgement.
 - Never download tools from the internet. Before building a one-off tool, check `$PATH` first; assume facilitators are already installed.
 - Never navigate external sites (curl, nc, browsers) without an explicit user request. Checking costs more than assuming: state what you assume and that verification needs navigation, instead of probing. This is an explicit exception to the asymmetry rule.

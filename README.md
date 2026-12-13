@@ -72,8 +72,7 @@ The REPL understands five lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt),
 `/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
-conversation immediately; Tab completes the task names, unknown names get a
-did-you-mean suggestion) and `/exit`.
+conversation immediately; Tab completes the task names) and `/exit`.
 `Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
 default) in a temp file and re-loads the edited text into the prompt.
 

@@ -486,12 +486,7 @@ async fn repl(
                             turn(ep, &mut messages, cfg).await?;
                         }
                         None => {
-                            let suggestion = prompt::task_suggestion(name);
-                            let hint = suggestion.map_or_else(
-                                || format!("no such task: {name}"),
-                                |s| format!("no such task: {name} -- did you mean `{s}`?"),
-                            );
-                            theme::note(&hint.red().to_string());
+                            theme::note(&format!("no such task: {name}").red().to_string());
                         }
                     }
                 }

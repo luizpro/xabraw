@@ -450,8 +450,10 @@ async fn repl(
                     history.display()
                 ));
             }
-            Ok(line) if line.trim().starts_with("/task") => {
-                let name = line.trim().strip_prefix("/task").unwrap_or("").trim();
+            // `/task` is a command, not a prefix: `/taskfoo` is an unknown
+            // command, never a call for the task `foo`.
+            Ok(line) if line.trim() == "/task" || line.trim().starts_with("/task ") => {
+                let name = line.trim()[5..].trim();
                 if name.is_empty() {
                     theme::note(
                         &format!(

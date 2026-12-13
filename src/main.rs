@@ -660,7 +660,10 @@ async fn run() -> Result<()> {
                 println!("removed {} more temp file(s) from other sessions", more);
             }
         }
-        Some(Command::Run { prompt }) | Some(Command::Chat { prompt }) if !prompt.is_empty() => {
+        // An empty `run` is a mistake, not an invitation to a REPL: it never
+        // asks, so the fall-through below would open a session nobody asked for.
+        Some(Command::Run { .. }) => return Err("usage: xabraw run <prompt>".into()),
+        Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");
 
             let mut messages = vec![

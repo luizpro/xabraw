@@ -156,18 +156,27 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
             .and_then(Value::as_array)
         {
             list.iter().for_each(|tc| {
-                let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                while reply.calls.len() <= idx {
+                // Providers differ wildly here. `index` is often absent, and
+                // assuming 0 collapses every parallel call into one slot;
+                // `id` and `name` are sometimes resent whole in every delta,
+                // so appending them yields "shellshellshell". Position is the
+                // only signal every provider agrees on: a delta carrying an
+                // `id` opens a new call, and only arguments are appended.
+                let id = tc.get("id").and_then(Value::as_str);
+                let name = tc.pointer("/function/name").and_then(Value::as_str);
+                let args = tc.pointer("/function/arguments").and_then(Value::as_str);
+                let same = id.is_none() || id == reply.calls.last().map(|call| call.id.as_str());
+                if !same || reply.calls.is_empty() {
                     reply.calls.push(Call::default());
                 }
-                let slot = &mut reply.calls[idx];
-                if let Some(id) = tc.get("id").and_then(Value::as_str) {
-                    slot.id.push_str(id);
+                let slot = reply.calls.last_mut().expect("pushed above");
+                if let Some(id) = id {
+                    slot.id = id.to_string();
                 }
-                if let Some(name) = tc.pointer("/function/name").and_then(Value::as_str) {
-                    slot.name.push_str(name);
+                if let Some(name) = name {
+                    slot.name = name.to_string();
                 }
-                if let Some(args) = tc.pointer("/function/arguments").and_then(Value::as_str) {
+                if let Some(args) = args {
                     slot.args.push_str(args);
                 }
             });
@@ -181,5 +190,84 @@ fn clipped(text: &str) -> String {
         format!("{}…", &text[..text.floor_char_boundary(2_000)])
     } else {
         text.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Serve `body` as one SSE response and read back what the client built.
+    fn reply(body: String) -> Reply {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/v1", listener.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 65_536];
+            let _ = socket.read(&mut buf);
+            let head =
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+            let _ = socket.write_all(head.as_bytes());
+            let _ = socket.write_all(body.as_bytes());
+        });
+        let endpoint = Endpoint::new(&url, "test", 4096, None, None);
+        let messages = vec![json!({ "role": "user", "content": "go" })];
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(endpoint.completion(&messages, &json!([])))
+            .expect("completion")
+    }
+
+    fn line(delta: &str) -> String {
+        format!("data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n")
+    }
+
+    #[test]
+    fn a_provider_that_resends_the_whole_name_is_not_appended() {
+        let body = format!(
+            "{}{}{}",
+            line(
+                r#"{"tool_calls":[{"index":0,"id":"a","function":{"name":"shell","arguments":""}}]}"#
+            ),
+            line(r#"{"tool_calls":[{"index":0,"function":{"name":"shell","arguments":"{\"c"}}]}"#),
+            line(
+                r#"{"tool_calls":[{"index":0,"function":{"name":"shell","arguments":"ommand\":\"echo hi\"}"}}]}"#
+            ),
+        );
+        let reply = reply(body);
+        assert_eq!(reply.calls.len(), 1);
+        assert_eq!(reply.calls[0].name, "shell");
+        assert_eq!(reply.calls[0].args, r#"{"command":"echo hi"}"#);
+    }
+
+    #[test]
+    fn parallel_calls_without_an_index_stay_separate() {
+        let body = format!(
+            "{}{}{}",
+            line(r#"{"tool_calls":[{"id":"a","function":{"name":"shell","arguments":""}}]}"#),
+            line(
+                r#"{"tool_calls":[{"id":"a","function":{"arguments":"{\"command\":\"echo one\"}"}}]}"#
+            ),
+            line(
+                r#"{"tool_calls":[{"id":"b","function":{"name":"shell","arguments":"{\"command\":\"echo two\"}"}}]}"#
+            ),
+        );
+        let reply = reply(body);
+        let calls = reply
+            .calls
+            .iter()
+            .map(|call| call.args.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            calls,
+            vec![r#"{"command":"echo one"}"#, r#"{"command":"echo two"}"#]
+        );
+        for call in &reply.calls {
+            serde_json::from_str::<Value>(&call.args).expect("valid json");
+        }
     }
 }

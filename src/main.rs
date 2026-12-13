@@ -488,10 +488,7 @@ async fn repl(
                 turn(ep, &mut messages, cfg).await?;
             }
             Err(ReadlineError::Interrupted) => match editor::take_requests().pop() {
-                Some(editor::Request::Quit) => break,
-                Some(editor::Request::Edit(line)) => {
-                    pending = edit_line(temp, line).await?;
-                }
+                Some(editor::Request(line)) => pending = edit_line(temp, line).await?,
                 None => break,
             },
             Err(ReadlineError::Eof) => break,

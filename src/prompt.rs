@@ -147,7 +147,8 @@ pub fn task_suggestion(name: &str) -> Option<String> {
     let mut best: Option<(usize, String)> = None;
     for candidate in task_names() {
         let distance = edit_distance(name, &candidate);
-        if distance <= limit {
+        // An exact match is not a suggestion: the caller already ran the name.
+        if (3..=limit).contains(&distance) {
             match &best {
                 Some((best_distance, _)) if *best_distance <= distance => {}
                 _ => best = Some((distance, candidate)),

@@ -93,11 +93,19 @@ pub fn run_editor(program: &OsString, args: &[String], path: &Path) -> Option<St
     std::fs::read_to_string(path).ok()
 }
 
-/// Temp file for one editing session: `<temp>/prompt-<millis>.md`.
+/// Temp file for one editing session: `<temp>/prompt-<millis>-<pid>-<n>.md`.
+///
+/// Milliseconds alone collide: two sessions started in the same millisecond
+/// (fast successive Ctrl-E, or a script) computed the same path, and the
+/// second `write` truncated the file the first editor still had open. The pid
+/// separates the processes; the counter below separates sessions inside one.
 pub fn temp_file(temp: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis())
         .unwrap_or_default();
-    temp.join(format!("prompt-{millis}.md"))
+    let turn = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    temp.join(format!("prompt-{millis}-{}-{turn}.md", std::process::id()))
 }

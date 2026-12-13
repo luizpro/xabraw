@@ -215,10 +215,24 @@ async fn compact(
 ) -> bool {
     let size = |message: &Value| message.to_string().len();
     let total = messages.iter().map(size).sum::<usize>();
-    if messages.len() < 3 {
+    // The budget is checked before the message count: a conversation of two
+    // messages that is already over budget has nothing to summarise, but it is
+    // not silently over budget either -- the user is told.
+    if !force && (max_chars == 0 || total <= max_chars) {
         return false;
     }
-    if !force && (max_chars == 0 || total <= max_chars) {
+    if messages.len() < 3 {
+        if force {
+            eprintln!(
+                "{}",
+                "[nothing to compact: conversation too short]".dimmed()
+            );
+        } else {
+            eprintln!(
+                "{}",
+                format!("[context over budget: {total} > {max_chars} chars, and there is nothing to drop]").dimmed()
+            );
+        }
         return false;
     }
     let is_user = |message: &Value| message.get("role").and_then(Value::as_str) == Some("user");

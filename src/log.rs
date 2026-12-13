@@ -10,14 +10,29 @@ pub fn sessions_root() -> Option<PathBuf> {
     Some(dirs::home_dir()?.join(".xabraw_sessions"))
 }
 
-/// The name of one session: `<username>-<yyyy_mm_dd_hh_mm_ss>`, so the sessions
-/// of a user keep their order and never collide.
+/// The name of one session: `<username>-<yyyy_mm_dd_hh_mm_ss>-<pid>`, so the
+/// sessions of a user keep their order and never collide.
+///
+/// One-second resolution was not enough: two sessions of the same user started
+/// in the same second (relaunching after a crash, or a script) resolved to the
+/// same name, and `Recorder` opens in append mode -- their conversations were
+/// mixed into one file, with success reported in both cases. The pid keeps
+/// concurrent processes apart; a name that still exists on disk gets a counter,
+/// which covers a pid reused by a later session.
 pub fn session_name(user: &str) -> String {
-    format!(
-        "{}-{}",
-        user,
-        jiff::Timestamp::now().strftime("%Y_%m_%d_%H_%M_%S")
-    )
+    let stamp = jiff::Timestamp::now().strftime("%Y_%m_%d_%H_%M_%S");
+    let base = format!("{user}-{stamp}-{}", std::process::id());
+    let Some(root) = sessions_root() else {
+        return base;
+    };
+    let taken = |name: &str| root.join(format!("{name}.txt")).exists();
+    if !taken(&base) {
+        return base;
+    }
+    (1..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|name| !taken(name))
+        .unwrap_or(base)
 }
 
 /// Drop everything the terminal needs to draw: ANSI escape sequences and the

@@ -222,11 +222,15 @@ fn sweep_tree(pid: u32) {
         );
     }
 }
+
+/// Clip `text` to `max_bytes`, whole when `max_bytes` is 0 (the documented
+/// meaning of "keep it whole").
 fn clipped(text: String, max_bytes: usize) -> String {
-    if text.len() > max_bytes {
+    if max_bytes != 0 && text.len() > max_bytes {
         let cut = text.floor_char_boundary(max_bytes);
         format!("{}\n… truncated at {max_bytes} bytes", &text[..cut])
     } else {
         text
     }
 }
+

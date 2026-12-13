@@ -5,7 +5,7 @@
 //! prints a newline and returns `ReadlineError::Interrupted`, which leaves
 //! raw mode off for the child process. The REPL catches it, runs the editor
 //! on a temp file holding the line, and re-creates the editor with the
-//! edited text pre-loaded. Ctrl-Q does the same to leave the REPL.
+//! edited text pre-loaded.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -16,34 +16,25 @@ use rustyline::{Cmd, Editor, EventHandler, KeyEvent};
 
 use crate::editor_helper::EditorHelper;
 
-/// What a key binding asked the REPL to do.
+/// Put the current line through an external editor, as asked by the Ctrl-E binding.
 #[derive(Clone, Debug)]
-pub enum Request {
-    /// Put the current line through an external editor.
-    Edit(String),
-    /// Leave the REPL.
-    Quit,
-}
+pub struct Request(pub String);
 
 /// Editor driven by the REPL.
 pub type LineEditor = Editor<EditorHelper, DefaultHistory>;
 
-/// REPL editor with Ctrl-E and Ctrl-Q bound to [`Request`].
+/// REPL editor with Ctrl-E bound to [`Request`].
 pub fn line_editor() -> rustyline::Result<LineEditor> {
     let mut editor = Editor::<EditorHelper, DefaultHistory>::with_helper(EditorHelper)?;
     editor.bind_sequence(
         KeyEvent::ctrl('E'),
-        EventHandler::Conditional(Box::new(RequestHandler(Request::Edit(String::new())))),
-    );
-    editor.bind_sequence(
-        KeyEvent::ctrl('Q'),
-        EventHandler::Conditional(Box::new(RequestHandler(Request::Quit))),
+        EventHandler::Conditional(Box::new(EditHandler)),
     );
     Ok(editor)
 }
 
-struct RequestHandler(Request);
-impl rustyline::ConditionalEventHandler for RequestHandler {
+struct EditHandler;
+impl rustyline::ConditionalEventHandler for EditHandler {
     fn handle(
         &self,
         _: &rustyline::Event,
@@ -51,14 +42,7 @@ impl rustyline::ConditionalEventHandler for RequestHandler {
         _: bool,
         ctx: &rustyline::EventContext<'_>,
     ) -> Option<Cmd> {
-        match self.0 {
-            Request::Quit => queue().borrow_mut().push(Request::Quit),
-            Request::Edit(_) => {
-                queue()
-                    .borrow_mut()
-                    .push(Request::Edit(ctx.line().to_string()));
-            }
-        }
+        queue().borrow_mut().push(Request(ctx.line().to_string()));
         Some(Cmd::Interrupt)
     }
 }

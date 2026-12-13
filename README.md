@@ -75,8 +75,7 @@ summary of the middle of the conversation and keeps the system prompt),
 conversation immediately; Tab completes the task names, unknown names get a
 did-you-mean suggestion) and `/exit`.
 `Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
-default) in a temp file and re-loads the edited text into the prompt; `Ctrl-Q`
-leaves the REPL.
+default) in a temp file and re-loads the edited text into the prompt.
 
 Every flag is also readable from the environment (clap `env` support):
 

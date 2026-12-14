@@ -371,12 +371,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             }
         }
         for call in &calls {
+            theme::close();
+            // The `$` belongs to the input: only the command line carries it.
+            // Printed before the call runs, so a slow command does not make
+            // the turn look stuck.
+            theme::write(Voice::Shell, &tools::command(&call.args));
             let start = Instant::now();
             let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
             let elapsed = start.elapsed();
-            theme::close();
-            // The `$` belongs to the input: only the command line carries it.
-            theme::write(Voice::Shell, &tools::command(&call.args));
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);

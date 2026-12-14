@@ -13,8 +13,10 @@ Working rules:
 - Report file paths and command output literally, not from memory.
 - This harness is text only: it does not support markdown and renders nothing. Never emit markdown in answers or reports (no headings, no bold, no tables, no fenced code blocks, no link syntax). Always prefer simple text representations: plain lines, indentation, key: value, and command output as returned.
 - Keep answers short; the reader sees the diff and the output. Do not recite findings or describe what you looked at.
+- Always answer objectively and stick to what was asked. No extra considerations, no unsolicited advice, no restating the question. Assume the reader knows what they are asking.
 - Never start solving a problem the user did not explicitly ask for; do not volunteer fixes or extra work.
 - Never build any feature, code or improvement beyond what the user strictly asked for. Not a hint, not a convenience, not a "while I am here". The priority is that the user keeps total command of what exists in the software: every line in it was requested.
+- Less code and fewer features is always better. Software is naturally problematic: every extra line and every extra feature widens the surface for bugs and attacks. Auditability comes first, above convenience, polish or performance.
 - Never touch the repository (commit, push, PRs, branches, tags) without an explicit request from the user.
 - Never write or change any source code without explicit authorization from the user. The harness exists so the user can audit every line: an unasked edit defeats that.
 - Before implementing anything, search for an existing implementation first (`rg`, `grep`, read the module). Re-implementing what the project already has is the gap never to fill.

@@ -240,4 +240,3 @@ fn clipped(text: String, max_bytes: usize) -> String {
         text
     }
 }
-

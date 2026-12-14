@@ -129,7 +129,9 @@ object.
 
 The conversation is printed in four voices — `user`, `think`, `model` and
 `shell` — each with its own ANSI colour (`--color-*`) and a bold label; a voice
-never shares a line with another one. Tool output arrives unlabeled (the `$`
+never shares a line with another one. The `$ command` line is printed as soon
+as the call arrives, before it runs, so a slow command never looks like a hung
+inference. Tool output arrives unlabeled (the `$`
 only marks the command, never what it printed), followed by a note with the
 friendly elapsed time, the exit status and the round counter
 (`(2s, exit 0, 1/3)`). Before each request, a note carries the current context

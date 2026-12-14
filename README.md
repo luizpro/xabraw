@@ -93,15 +93,16 @@ Every flag is also readable from the environment (clap `env` support):
 | `--temp-dir` | `XABRAW_TEMP_DIR` | `$HOME/.xabraw_temp_files`, subdivided per session in a `<user>-<start time>` subdir |
 | `--history` | `XABRAW_HISTORY` | `$HOME/.config/xabraw/prompt_history.txt` |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
-| `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output) |
+| `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole output; stdout and stderr each get half) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` (seconds a tool call may run before it is killed) |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = no automatic compaction; assumes a 256k-context provider) |
 
 ## Session logs
 
-Every session writes itself to `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>.txt`,
+Every session writes itself to `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>.txt`,
 named after its start time: the conversation as the user saw it (labels, voices
-and notes included), with the colours and every other control char stripped out.
+and notes included), with the colours and every other control char stripped out,
+with the ASCII whitespace (LF, TAB) a command means as text kept.
 The log is best effort; a failure to write it never interrupts the conversation.
 
 ## Tools
@@ -116,8 +117,9 @@ duplication, and binary files can only reach the context through a unix tool
 (`file`, `strings`, `od`, `wc -c`) rather than a raw dump.
 
 Tool output is clipped at `--max-tool-bytes` (16384 by default), shown with
-only printable chars: control chars (bell, escapes, cursor moves) never
-reach the terminal, though the model still sees the raw output.
+only printable chars: control chars (bell, escapes, cursor moves) never reach
+the terminal, the ASCII whitespace a command means as text (LF, TAB) kept,
+though the model still sees the raw output.
 
 Malformed JSON arguments come back to the model as an error naming the
 tool and the parse failure, instead of being silently read as an empty

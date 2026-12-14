@@ -129,8 +129,8 @@ exit $_status"
             let out = clipped(String::from_utf8_lossy(&out_buf).into_owned(), keep);
             let err = clipped(String::from_utf8_lossy(&err_buf).into_owned(), keep);
             let body = match (out.is_empty(), err.is_empty()) {
-                (true, _) => out,
-                (_, true) => err,
+                (true, _) => err,
+                (_, true) => out,
                 _ => format!("{out}\n{err}"),
             };
             (body, status.code().unwrap_or(-1))

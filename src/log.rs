@@ -1,6 +1,7 @@
 //! Session log: every session is saved as `$HOME/.xabraw_sessions/<user>-<start time>.txt`,
 //! holding the conversation exactly as it was printed for the user: the same text
-//! and the same labels, with the colours and every other control char stripped out.
+//! and the same labels, with the colours and every other control char stripped out,
+//! ASCII whitespace (LF, TAB) kept.
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -36,13 +37,14 @@ pub fn session_name(user: &str) -> String {
 }
 
 /// Drop everything the terminal needs to draw: ANSI escape sequences and the
-/// control chars left over. Newlines and tabs belong to the text and stay.
+/// control chars left over, except the ASCII whitespace among them: LF and TAB
+/// are output a command means as text.
 fn printable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c != '\u{1b}' {
-            if c == '\n' || c == '\t' || !c.is_control() {
+            if !c.is_control() || c.is_ascii_whitespace() {
                 out.push(c);
             }
             continue;

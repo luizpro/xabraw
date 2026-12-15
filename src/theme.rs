@@ -150,7 +150,7 @@ thread_local! {
     static PRINTER: RefCell<Option<Printer>> = const { RefCell::new(None) };
 }
 
-/// Install the printer used by [`write`], [`open`] and [`close`].
+/// Install the printer used by `Printer::write`, `Printer::open` and `Printer::close`.
 pub fn install(printer: Printer) {
     PRINTER.with(|slot| *slot.borrow_mut() = Some(printer));
 }

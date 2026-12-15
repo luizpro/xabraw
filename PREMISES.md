@@ -78,8 +78,8 @@ Assertions the project holds. Source of truth for implementation.
 
 ## Editor
 
-- Ctrl-E in the REPL sends the current line to an external editor (`$EDITOR`,
-  `hx` by default) in a temp file and re-loads the edited text into the prompt.
+- Ctrl-E in the REPL sends the current line to `$EDITOR` in a temp file and re-loads
+  the edited text into the prompt; without `$EDITOR` it reports the error and keeps the line.
 
 ## Dependencies
 

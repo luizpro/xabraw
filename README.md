@@ -108,7 +108,7 @@ Every flag is also readable from the environment (clap `env` support):
 Every session writes itself to `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>.txt`,
 named after its start time: the conversation as the user saw it (labels, voices
 and notes included), with the colours and every other control char stripped out,
-with the ASCII whitespace (LF, TAB) a command means as text kept.
+with the LF a command prints as text kept, TAB among every other control char dropped.
 The log is best effort; a failure to write it never interrupts the conversation.
 
 ## Tools
@@ -124,7 +124,7 @@ duplication, and binary files can only reach the context through a unix tool
 
 Tool output is clipped at `--max-tool-bytes` (16384 by default), shown with
 only printable chars: control chars (bell, escapes, cursor moves) never reach
-the terminal, the ASCII whitespace a command means as text (LF, TAB) kept,
+the LF a command prints as text kept, TAB among every other control char dropped,
 though the model still sees the raw output.
 
 Malformed JSON arguments come back to the model as an error naming the

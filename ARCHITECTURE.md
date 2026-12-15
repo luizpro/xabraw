@@ -11,6 +11,47 @@ and writing happen through unix tools invoked via the shell.
 The design goal is auditability. Every line in the binary was requested; the
 harness stays small enough to review by eye.
 
+## Diagram
+
+```
+┌─────────────┐
+│   User      │
+└──────┬──────┘
+       │ REPL / run
+       ▼
+┌─────────────────────────────────────────┐
+│  main.rs                                │
+│  ┌────────┐      ┌──────────────────┐   │
+│  │  Cli   │─────▶│  TurnConfig      │   │
+│  └────────┘      └──────────────────┘   │
+│       │                    │            │
+│       ▼                    ▼            │
+│  ┌────────────────────────────────────┐ │
+│  │  turn() loop                       │ │
+│  │  1. compact() if over budget       │ │
+│  │  2. ep.completion() ───────────────┼─┼──▶ client.rs (SSE stream)
+│  │  3. push assistant message         │ │           │
+│  │  4. for each tool call:            │ │           ▼
+│  │     - print $ command              │ │    ┌─────────────┐
+│  │     - tools::exec() ───────────────┼─┼──▶│  OpenAI     │
+│  │     - clip output (LF only)        │ │    │  endpoint   │
+│  │     - push tool message            │ │    └─────────────┘
+│  │     - note (elapsed, exit, round)  │ │
+│  │  5. repeat until no calls or limit │ │
+│  └────────────────────────────────────┘ │
+│       │                    │            │
+│       ▼                    ▼            │
+│  ┌──────────┐         ┌──────────┐      │
+│  │ theme.rs │         │ log.rs   │      │
+│  │ 4 voices │         │ session  │      │
+│  └──────────┘         └──────────┘      │
+│                                         │
+│  tools.rs: shell only, sh -c, tree kill │
+│  editor.rs: Ctrl-E external editor      │
+│  prompt.rs: system/compaction prompts   │
+└─────────────────────────────────────────┘
+```
+
 ## Modules
 
 ### src/main.rs — entry point, CLI, REPL, turn loop

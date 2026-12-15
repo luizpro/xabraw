@@ -37,17 +37,19 @@ pub fn definitions(timeout: Duration) -> Value {
         }
     ])
 }
+/// Result of a shell execution.
+pub enum ShellResult {
+    /// Command completed (or timed out): output and exit code.
+    Completed(String, i32),
+    /// Command was interrupted by Ctrl-C.
+    Interrupted,
+}
 
-pub async fn exec(
-    name: &str,
-    raw_args: &str,
-    max_bytes: usize,
-    timeout: Duration,
-) -> (String, i32) {
+pub async fn exec(name: &str, raw_args: &str, max_bytes: usize, timeout: Duration) -> ShellResult {
     let args = match serde_json::from_str::<Value>(raw_args) {
         Ok(args) => args,
         Err(err) => {
-            return (
+            return ShellResult::Completed(
                 format!(
                     "error: {name} got invalid JSON arguments ({err}); pass an object, e.g. {{\"command\":\"ls\"}}"
                 ),
@@ -57,13 +59,13 @@ pub async fn exec(
     };
     match name {
         "shell" => shell(&args, max_bytes, timeout).await,
-        other => (format!("error: unknown tool `{other}`"), 1),
+        other => ShellResult::Completed(format!("error: unknown tool `{other}`"), 1),
     }
 }
 
-async fn shell(args: &Value, max_bytes: usize, timeout: Duration) -> (String, i32) {
+async fn shell(args: &Value, max_bytes: usize, timeout: Duration) -> ShellResult {
     let Some(command) = args.get("command").and_then(Value::as_str) else {
-        return ("error: shell needs a `command`".into(), 1);
+        return ShellResult::Completed("error: shell needs a `command`".into(), 1);
     };
     // `sh` leads a fresh process group, so the group kill takes the ordinary
     // tree down. A child that called `setsid()` leaves the group, so the shell
@@ -88,24 +90,33 @@ exit $_status"
         .spawn()
     {
         Ok(child) => child,
-        Err(err) => return (format!("error: shell: {err}"), 1),
+        Err(err) => return ShellResult::Completed(format!("error: shell: {err}"), 1),
     };
     let Some(pid) = child.id() else {
         let _ = child.start_kill();
-        return ("error: shell: cannot read pid".into(), 1);
+        return ShellResult::Completed("error: shell: cannot read pid".into(), 1);
     };
     let mut out = child.stdout.take().expect("stdout piped");
     let mut err = child.stderr.take().expect("stderr piped");
     let mut out_buf = Vec::new();
     let mut err_buf = Vec::new();
-    // The call ends when both pipes close and `sh` exits, or at the timeout.
-    let outcome = tokio::time::timeout(timeout, async {
-        let read_out = tokio::io::AsyncReadExt::read_to_end(&mut out, &mut out_buf);
-        let read_err = tokio::io::AsyncReadExt::read_to_end(&mut err, &mut err_buf);
-        let _ = tokio::join!(read_out, read_err);
-        child.wait().await
-    })
-    .await;
+    // The call ends when both pipes close and `sh` exits, at the timeout, or on Ctrl-C.
+    let outcome = tokio::select! {
+        res = tokio::time::timeout(timeout, async {
+            let read_out = tokio::io::AsyncReadExt::read_to_end(&mut out, &mut out_buf);
+            let read_err = tokio::io::AsyncReadExt::read_to_end(&mut err, &mut err_buf);
+            let _ = tokio::join!(read_out, read_err);
+            child.wait().await
+        }) => res,
+        _ = tokio::signal::ctrl_c() => {
+            // Ctrl-C pressed: kill the child tree and return interrupted.
+            let _ = child.start_kill();
+            if kill_tree(pid).await {
+                sweep_tree(pid);
+            }
+            return ShellResult::Interrupted;
+        }
+    };
     // Kill the group whatever happened: a daemon still holding the pipes would
     // otherwise survive the call, `setsid()` children included. If the group
     // kill reports "no such process", the pid was recycled before the kill ran
@@ -136,7 +147,7 @@ exit $_status"
             (body, status.code().unwrap_or(-1))
         }
     };
-    (clipped(text, max_bytes), code)
+    ShellResult::Completed(clipped(text, max_bytes), code)
 }
 
 /// POSIX shell function that kills the descendants of the `sh -c` that runs

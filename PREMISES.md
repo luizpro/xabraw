@@ -1,0 +1,104 @@
+# Premises
+
+Assertions the project holds. Source of truth for implementation.
+
+## Tool execution
+
+- The only tool advertised to the model is `shell`. There are no dedicated
+  read or write tools on purpose.
+- `shell` runs `sh -c <command>` and returns stdout, stderr, and exit status.
+- Commands are killed after `--tool-timeout` (120s by default). On timeout,
+  the call returns `error: shell killed after <n>s (timeout)` with status 124.
+- The kill takes the whole tree the command spawned — descendants included,
+  `setsid()` ones too — and never the agent's own processes.
+- Ctrl-C interrupts a running tool call: the child tree is killed and the turn
+  ends with a `[tool call interrupted by user]` note and tool message.
+- Tool output is clipped at `--max-tool-bytes` (16384 by default; `0` keeps it
+  whole). Each stream (stdout, stderr) gets half the budget.
+- Control chars are stripped from terminal output (LF kept, TAB dropped), but
+  the model sees the raw output in the tool message.
+- Malformed JSON arguments come back to the model as an error naming the tool
+  and the parse failure, instead of being silently read as an empty object.
+
+## Conversation loop
+
+- The loop is small: stream the answer, run the tools, feed the results back,
+  repeat.
+- One turn can have multiple tool-call rounds, up to `--max-tool-rounds`
+  (512 by default).
+- The conversation is printed in four voices: `user`, `think`, `model`, and
+  `shell`. Each voice has its own ANSI colour and a bold label. A voice never
+  shares a line with another one.
+- The `$ command` line is printed as soon as the call arrives, before it runs,
+  so a slow command does not look like a hung inference.
+- Tool output arrives unlabeled, followed by a note with elapsed time, exit
+  status, and round counter `(2s, exit 0, 1/3)`.
+- Before each request, a note carries the current context size in
+  human-readable units.
+
+## Compaction
+
+- When the conversation exceeds `--max-context-chars` (1048576 by default; `0`
+  disables compaction), the middle is folded into a summary.
+- The head (system prompt) and tail (newest user message and everything after)
+  are kept whole; only the middle is replaced by a summary.
+- The summary is generated via the compaction prompt, which asks the model for
+  one short paragraph stating the original task, decisions, established facts,
+  failed attempts, and current state.
+- Compaction is best effort: if the summary cannot be written, nothing is
+  dropped and the user is told.
+
+## Prompts
+
+- The system prompt is bundled and written to `$HOME/.config/xabraw/` on first
+  run. The user can edit it there to customise the agent.
+- The compaction prompt works the same way.
+- Both are plain text, compiled in with `include_str!` and seeded into the
+  config dir on first run.
+- The REPL prompt is `username path branch >`, rebuilt after every turn.
+
+## Session logs
+
+- Every session writes itself to
+  `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>.txt`, named after
+  its start time.
+- The log holds the conversation exactly as the user saw it (labels, voices,
+  and notes included), with colours and control chars stripped out (LF kept,
+  TAB dropped).
+- The log is best effort; a failure to write it never interrupts the
+  conversation.
+
+## Tasks
+
+- The REPL supports `/task <name>`, which sends a saved prompt to the
+  conversation immediately.
+- Each task is one `.txt` file in `$HOME/.config/xabraw/tasks/`. The filename
+  without extension is the task name.
+- To create a task, write the prompt into `<tasks>/<name>.txt`.
+
+## Editor
+
+- Ctrl-E in the REPL sends the current line to an external editor (`$EDITOR`,
+  `hx` by default) in a temp file and re-loads the edited text into the prompt.
+
+## Dependencies
+
+- Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
+  SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor
+  keys), `colored` (output), `serde`/`serde_json` (payloads), `dirs` (home
+  directory), `jiff` (tool elapsed time) and `humansize` (context size note).
+
+## Philosophy
+
+- The harness is power, in the political sense of the word. Whoever sits behind
+  the terminal controls what the model reads, what it hides, what it pushes.
+- The harness has to stay small enough for you to audit that with your own
+  eyes.
+- It is meant to be self-contained: no MCPs, no skills. An MCP is, at the end
+  of the day, just a remote tool call with a layer of bureaucracy on top.
+- This tool exists because none of the paid or open-source options out there
+  let you interact properly with a terminal text editor.
+- Less code and fewer features is always better. Software is naturally
+  problematic: every extra line and every extra feature widens the surface for
+  bugs and attacks. Auditability comes first, above convenience, polish or
+  performance.

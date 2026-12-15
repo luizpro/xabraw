@@ -109,7 +109,7 @@ enum Command {
     Config,
     /// Print the bundled template system prompt (raw, `{{vars}}` intact) and exit.
     Prompt,
-    /// Run one tool locally: tool <shell> <json-args>
+    /// Run one tool locally: `tool <name> <json-args>`
     Tool { name: String, args: String },
     /// Delete the temp files of this session, or of every session with `--all`.
     Cleanup {
@@ -474,7 +474,10 @@ async fn repl(
             Ok(line) if line.trim() == "/help" => {
                 theme::note(&format!(
                     "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
-                    editor::editor_command().0.to_string_lossy(),
+                    editor::editor_command().map_or_else(
+                        || "none ($EDITOR is not set)".to_string(),
+                        |(program, _)| program.to_string_lossy().into_owned(),
+                    ),
                     history.display()
                 ));
             }
@@ -530,12 +533,15 @@ async fn repl(
     Ok(())
 }
 
-/// Run helix on the current line in a temp file; hand the buffer back.
+/// Run $EDITOR on the current line in a temp file; hand the buffer back.
 ///
 /// The editor blocks the thread (it owns the terminal), so it runs on a
 /// blocking task while the async runtime keeps going.
 async fn edit_line(temp: &Path, line: String) -> Result<Option<String>> {
-    let (program, args) = editor::editor_command();
+    let Some((program, args)) = editor::editor_command() else {
+        eprintln!("{}", "$EDITOR is not set; cannot edit the line".red());
+        return Ok(Some(line));
+    };
     let path = editor::temp_file(temp);
     if let Err(err) = std::fs::write(&path, format!("{line}\n")) {
         eprintln!(
@@ -609,6 +615,9 @@ async fn run() -> Result<()> {
     let tasks = prompt::tasks_dir().ok_or("HOME is not set; cannot create the tasks dir")?;
     std::fs::create_dir_all(&tasks)?;
     ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
+    if editor::editor_command().is_none() {
+        eprintln!("{}", "$EDITOR is not set: Ctrl-E cannot edit a line".yellow());
+    }
     let ep = Endpoint::new(
         &cli.url,
         &cli.model,

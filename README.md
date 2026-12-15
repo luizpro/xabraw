@@ -173,3 +173,8 @@ elapsed time) and `humansize` (context size note).
 
 The system prompt is bundled and written to the config directory on first run;
 edit it there to customise the agent. The compaction prompt works the same way.
+
+## Architecture and premises
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): overview and justification of each module
+- [PREMISES.md](PREMISES.md): assertions the project holds, source of truth for implementation

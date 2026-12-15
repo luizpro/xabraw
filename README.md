@@ -115,7 +115,7 @@ The log is best effort; a failure to write it never interrupts the conversation.
 
 Only one, advertised to the model as a function:
 
-- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124; the kill takes the whole tree the command spawned -- descendants included, `setsid()` ones too -- and never the agent's own processes.
+- `shell` — `{"command"}` runs `sh -c <command>` and returns stdout, stderr and the exit status; the call is killed after `--tool-timeout` (120s by default) and comes back as `error: shell killed after <n>s (timeout)` with status 124; the kill takes the whole tree the command spawned -- descendants included, `setsid()` ones too -- and never the agent's own processes. Ctrl-C interrupts the call: the tree is killed and the turn ends with a `[tool call interrupted by user]` note.
 
 There is no dedicated read or write tool on purpose: `cat`, `sed -n`, `grep`
 cover reading and `cat >`, `sed -i`, `tee` cover writing. One tool, no

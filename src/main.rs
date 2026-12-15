@@ -377,7 +377,11 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // the turn look stuck.
             theme::write(Voice::Shell, &tools::command(&call.args));
             let start = Instant::now();
-            let (output, exit) = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
+            let result = tools::exec(&call.name, &call.args, max_bytes, timeout).await;
+            let (output, exit, interrupted) = match result {
+                tools::ShellResult::Completed(output, exit) => (output, exit, false),
+                tools::ShellResult::Interrupted => (String::new(), 0, true),
+            };
             let elapsed = start.elapsed();
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
@@ -391,6 +395,16 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
                 .filter(|c| !c.is_control() || *c == '\n')
                 .collect::<String>();
             theme::unlabeled(Voice::Shell, &printable);
+            if interrupted {
+                theme::note(&"[tool call interrupted by user]".red().to_string());
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "name": call.name,
+                    "content": "[tool call interrupted by user]",
+                }));
+                break;
+            }
             theme::note(&format!(
                 "({}, exit {}, {}/{})",
                 PRINTER.duration_to_string(&SignedDuration::from_millis(
@@ -636,14 +650,17 @@ async fn run() -> Result<()> {
             println!("{out}");
         }
         Some(Command::Tool { name, args }) => {
-            let (output, _) = tools::exec(
+            let result = tools::exec(
                 &name,
                 &args,
                 cli.max_tool_bytes,
                 Duration::from_secs(cli.tool_timeout.max(1)),
             )
             .await;
-            println!("{}", output);
+            match result {
+                tools::ShellResult::Completed(output, _) => println!("{}", output),
+                tools::ShellResult::Interrupted => println!("[interrupted]"),
+            }
         }
         Some(Command::Cleanup { all }) => {
             let mut removed = 0usize;

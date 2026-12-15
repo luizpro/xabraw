@@ -77,7 +77,8 @@ note.
 `repl()` runs the interactive loop via rustyline. It understands five commands:
 `/help`, `/reset` (drop conversation, keep system prompt), `/compact` (force
 compaction), `/task <name>` (send a saved prompt), and `/exit`. Ctrl-E sends
-the current line to an external editor (`$EDITOR`, `hx` by default).
+the current line to `$EDITOR` in a temp file; without `$EDITOR`, it reports
+the error and the line is kept.
 
 `compact()` folds the middle of the conversation into a summary when it exceeds
 `--max-context-chars`. The head (system prompt) and tail (newest user message
@@ -172,9 +173,8 @@ them, `task_text()` reads one.
 
 ### src/editor.rs — external editor integration
 
-Ctrl-E in the REPL sends the current line to an external editor (`$EDITOR`,
-`hx` by default). `Request` wraps the line text. `queue()` holds pending edit
-requests. `run_editor()` spawns the editor on a temp file and returns the
+Ctrl-E in the REPL sends the current line to `$EDITOR`. `Request` wraps the
+line text. `queue()` holds pending edit requests. `run_editor()` spawns the editor on a temp file and returns the
 edited text. `temp_file()` creates a unique path under the session's temp dir.
 
 ### src/editor_helper.rs — rustyline completer

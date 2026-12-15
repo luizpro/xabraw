@@ -79,8 +79,8 @@ conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt),
 `/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
 conversation immediately; Tab completes the task names) and `/exit`.
-`Ctrl-E` sends the current line to an external editor (`$EDITOR`, helix `hx` by
-default) in a temp file and re-loads the edited text into the prompt.
+`Ctrl-E` sends the current line to `$EDITOR` in a temp file and re-loads the
+edited text into the prompt. Without `$EDITOR` set, Ctrl-E reports the error and the line is kept.
 
 Every flag is also readable from the environment (clap `env` support):
 

@@ -382,16 +382,15 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            // Only printable chars ever reach the terminal, except the ASCII
-            // whitespace among them: LF and TAB are output a command means as
-            // text. The model still sees the raw `output` in the tool message.
+            // Only printable chars ever reach the terminal, except LF: the
+            // newline a command prints is its text. Every other control char,
+            // TAB among them, is dropped. The model still sees the raw `output`
+            // in the tool message.
             let printable = output
                 .chars()
-                .filter(|c| !c.is_control() || c.is_ascii_whitespace())
+                .filter(|c| !c.is_control() || *c == '\n')
                 .collect::<String>();
-            for line in printable.lines() {
-                theme::unlabeled(Voice::Shell, line);
-            }
+            theme::unlabeled(Voice::Shell, &printable);
             theme::note(&format!(
                 "({}, exit {}, {}/{})",
                 PRINTER.duration_to_string(&SignedDuration::from_millis(

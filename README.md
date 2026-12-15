@@ -47,6 +47,12 @@ That is also where most of the defaults above came from — each knob was tuned
 by watching the harness work on itself, tool rounds, clipping, compaction and
 all.
 
+Install from git with a single command (for a private repo, inline user and password):
+
+```
+cargo install --git https://USER:PASSWORD@git.luiz.pro/xabraw/xabraw
+```
+
 ## Build
 
 ```

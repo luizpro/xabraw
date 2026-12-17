@@ -109,7 +109,7 @@ unless set |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = none) |
 | `--request-attempts` | `XABRAW_REQUEST_ATTEMPTS` | `0` (no retry) |
 | `--request-timeout` | `XABRAW_REQUEST_TIMEOUT` | `300` seconds per attempt |
-| `--request-backoff` | `XABRAW_REQUEST_BACKOFF` | `5` seconds, doubled per retry |
+| `--request-backoff` | `XABRAW_REQUEST_BACKOFF` | `5` seconds, x2 per retry |
 
 ## Session logs
 
@@ -196,5 +196,5 @@ edit it there to customise the agent. The compaction prompt works the same way.
 ## Architecture and premises
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): overview and justification of each module
-- [PREMISES.md](PREMISES.md): assertions the project holds, source of truth for 
-implementation
+- [PREMISES.md](PREMISES.md): assertions the project holds, the source of truth
+  for implementation

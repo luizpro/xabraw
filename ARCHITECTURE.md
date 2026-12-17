@@ -149,7 +149,8 @@ unlabeled, followed by a note with elapsed time, exit status, and round counter
 
 ### src/log.rs — plain-text session recorder
 
-Every session writes itself to `$HOME/.xabraw_sessions/<user>-<start time>-<pid>.txt`,
+Every session writes itself to
+`$HOME/.xabraw_sessions/<user>-<start time>-<pid>.txt`
 named after its start time. The log holds the conversation exactly as the user
 saw it: labels, voices, and notes included, with colours and control chars
 stripped out (LF kept, TAB dropped). The log is best effort; a failure to write
@@ -174,8 +175,9 @@ them, `task_text()` reads one.
 ### src/editor.rs — external editor integration
 
 Ctrl-E in the REPL sends the current line to `$EDITOR`. `Request` wraps the
-line text. `queue()` holds pending edit requests. `run_editor()` spawns the editor on a temp file and returns the
-edited text. `temp_file()` creates a unique path under the session's temp dir.
+line text. `queue()` holds pending edit requests. `run_editor()` spawns the
+editor on a temp file and returns the edited text. `temp_file()` creates a
+unique path under the session's temp dir.
 
 ### src/editor_helper.rs — rustyline completer
 

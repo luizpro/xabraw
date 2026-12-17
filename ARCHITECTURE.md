@@ -29,7 +29,7 @@ harness stays small enough to review by eye.
 │  ┌────────────────────────────────────┐ │
 │  │  turn() loop                       │ │
 │  │  1. compact() if over budget       │ │
-│  │  2. ep.completion() ───────────────┼─┼──▶ client.rs (SSE stream)
+│  │  2. ep.completion() (retry)────┼─┼──▶ client.rs (SSE stream) │
 │  │  3. push assistant message         │ │           │
 │  │  4. for each tool call:            │ │           ▼
 │  │     - print $ command              │ │    ┌─────────────┐
@@ -48,7 +48,7 @@ harness stays small enough to review by eye.
 │                                         │
 │  tools.rs: shell only, sh -c, tree kill │
 │  editor.rs: Ctrl-E external editor      │
-│  prompt.rs: system/compaction prompts   │
+│  prompt.rs: prompts, Vars, tasks        │
 └─────────────────────────────────────────┘
 ```
 
@@ -74,11 +74,12 @@ result back as a `tool` message. Ctrl-C during a tool call interrupts it: the
 child tree is killed and the turn ends with a `[tool call interrupted by user]`
 note.
 
-`repl()` runs the interactive loop via rustyline. It understands five commands:
+`repl()` runs the interactive loop via rustyline. It understands six commands:
 `/help`, `/reset` (drop conversation, keep system prompt), `/compact` (force
-compaction), `/task <name>` (send a saved prompt), and `/exit`. Ctrl-E sends
-the current line to `$EDITOR` in a temp file; without `$EDITOR`, it reports
-the error and the line is kept.
+compaction), `/task <name>` (send a saved prompt), `/review` (open the last
+model reply in `$EDITOR`; the edited text becomes the prompt line, as Ctrl-E
+does), and `/exit`. Ctrl-E sends the current line to `$EDITOR` in a temp file;
+without `$EDITOR`, it reports the error and the line is kept.
 
 `compact()` folds the middle of the conversation into a summary when it exceeds
 `--max-context-chars`. The head (system prompt) and tail (newest user message
@@ -86,14 +87,17 @@ and everything after) are kept whole; only the middle is replaced by a summary
 generated via the compaction prompt.
 
 `TurnConfig` bundles the limits and flags shared by a turn: rounds, max chars,
-max bytes, timeout, and temp directory.
+max bytes, timeout, the prompt `Vars` (model, limits, version), and the temp
+directory.
 
 ### src/client.rs — HTTP client, SSE streaming, Ctrl-C
 
-`Endpoint` holds the URL, model name, and optional auth (bearer token or basic
-auth). `completion()` sends one request and streams the SSE response, parsing
-`delta` objects into a `Reply` struct with content, reasoning, tool calls, and
-interrupted/truncated flags.
+`Endpoint` holds the URL, model name, optional auth (bearer token or basic
+auth) and a `Retry` policy: attempts after the first, the per-attempt timeout
+and the first backoff wait (doubled on each retry). `completion()` retries
+while the endpoint is unavailable; `attempt()` sends one request and streams
+the SSE response, parsing `delta` objects into a `Reply` struct with content,
+reasoning, tool calls, and interrupted/truncated flags.
 
 `drain()` parses the SSE buffer line by line, extracting `data:` lines and
 feeding them to the reply. Tool call deltas are parsed by position (index), not
@@ -103,6 +107,12 @@ Ctrl-C is caught via `tokio::signal::ctrl_c()` inside a `tokio::select!`: the
 generation stops, `interrupted` is set, and the partial reply is returned. The
 caller pushes a `[generation interrupted by user]` message and breaks.
 
+A failed attempt comes back as a `Failure`: the message plus whether the
+endpoint would answer differently if asked again. Send failures, retryable
+statuses (408, 409, 425, 429, 5xx) and streams cut before `[DONE]` are worth
+retrying; 401, 403, 404, 400 and friends end the turn at once. Between
+attempts the user sees a dimmed note with the wait and the attempt count;
+`human_wait()` formats the wait. `retryable()` classifies the status.
 `clipped()` shortens long text for display.
 
 ### src/tools.rs — shell tool execution, process tree management
@@ -164,9 +174,13 @@ The system prompt is bundled via `include_str!("../prompts/system_prompt.txt")`
 and written to `$HOME/.config/xabraw/` on first run. The user can edit it there
 to customise the agent. The compaction prompt works the same way.
 
-`render()` substitutes template variables (`{{temp}}`, `{{tasks}}`, `{{cwd}}`,
-`{{config}}`) with runtime values. `line()` builds the REPL prompt:
-`username path branch >`, rebuilt after every turn.
+`Vars` carries what the templates need beyond the paths: the model in use, the
+tool limits and the version, resolved from the command line, so the prompt
+never lies about a limit the user changed. `render()` substitutes the template
+variables (`{{cwd}}`, `{{temp}}`, `{{config}}`, `{{tasks}}`, `{{model}}`,
+`{{version}}`, `{{tool_timeout}}`, `{{max_tool_bytes}}`, `{{max_tool_rounds}}`)
+with runtime values. `line()` builds the REPL prompt: `username path branch >`,
+rebuilt after every turn.
 
 `tasks_dir()` points to `$HOME/.config/xabraw/tasks/`. Each task is one `.txt`
 file; the filename without extension is the task name. `task_names()` lists
@@ -182,7 +196,7 @@ unique path under the session's temp dir.
 ### src/editor_helper.rs — rustyline completer
 
 `EditorHelper` implements rustyline's `Helper` trait. It provides command
-completion for the five REPL commands (`/exit`, `/reset`, `/compact`, `/help`,
+completion for the REPL commands (`/exit`, `/reset`, `/compact`, `/help`,
 `/task`) and task-name completion after `/task `. `CommandCompleter` is the
 completer struct.
 
@@ -201,3 +215,9 @@ completer struct.
   and the turn ends gracefully.
 - Session logs are best effort: a failure to write never interrupts the
   conversation.
+- Retries only what an endpoint owes an answer to: send failures, 408, 409,
+  425, 429, 5xx and streams cut before `[DONE]`. A refusal that is the
+  request's own fault (401, 403, 404, 400) ends the turn at once.
+- The prompt states the model, the version and the tool limits it was built
+  with, rendered from the resolved command line: it never lies about a limit
+  the user changed.

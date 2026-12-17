@@ -98,6 +98,12 @@ cli! {
     /// Fold the conversation to this many characters before each request (0 keeps
     /// it whole); assumes a provider with a 256k-token context.
     max_context_chars: usize, "max-context-chars", "XABRAW_MAX_CONTEXT_CHARS", default = "1048576";
+    /// Attempts after the first when the endpoint is unavailable (0: no retry).
+    request_attempts: usize, "request-attempts", "XABRAW_REQUEST_ATTEMPTS", default = "0";
+    /// Seconds one request may take before it is given up on and retried.
+    request_timeout: u64, "request-timeout", "XABRAW_REQUEST_TIMEOUT", default = "300";
+    /// Seconds to wait before the first retry; each next wait is double.
+    request_backoff: u64, "request-backoff", "XABRAW_REQUEST_BACKOFF", default = "5";
 }
 #[derive(Subcommand)]
 enum Command {
@@ -616,7 +622,10 @@ async fn run() -> Result<()> {
     std::fs::create_dir_all(&tasks)?;
     ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
     if editor::editor_command().is_none() {
-        eprintln!("{}", "$EDITOR is not set: Ctrl-E cannot edit a line".yellow());
+        eprintln!(
+            "{}",
+            "$EDITOR is not set: Ctrl-E cannot edit a line".yellow()
+        );
     }
     let ep = Endpoint::new(
         &cli.url,
@@ -624,6 +633,11 @@ async fn run() -> Result<()> {
         cli.max_tokens,
         cli.api_key.clone(),
         cli.auth_user.clone().zip(cli.auth_pass.clone()),
+        client::Retry {
+            attempts: cli.request_attempts,
+            timeout: Duration::from_secs(cli.request_timeout.max(1)),
+            backoff: Duration::from_secs(cli.request_backoff),
+        },
     );
     let cfg = TurnConfig {
         rounds: cli.max_tool_rounds,
@@ -646,6 +660,9 @@ async fn run() -> Result<()> {
                 "tool_timeout_secs": cli.tool_timeout,
                 "max_tokens": cli.max_tokens,
                 "max_context_chars": cli.max_context_chars,
+                "request_attempts": cli.request_attempts,
+                "request_timeout_secs": cli.request_timeout,
+                "request_backoff_secs": cli.request_backoff,
                 "tools": tools::NAMES,
                 "cwd": std::env::current_dir()?,
             }))?

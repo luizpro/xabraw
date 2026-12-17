@@ -1,8 +1,22 @@
-use reqwest::{Client, RequestBuilder};
+use std::time::Duration;
+
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use crate::Result;
 use crate::theme::{self, Voice};
+
+/// How a failed request is retried: how many times, how long the endpoint is
+/// given to answer, and how long to wait between attempts.
+#[derive(Debug, Clone, Copy)]
+pub struct Retry {
+    /// Attempts after the first one (0: a single attempt, no retry).
+    pub attempts: usize,
+    /// How long one attempt may take before it is given up on.
+    pub timeout: Duration,
+    /// Wait before the first retry; each next wait is double the previous.
+    pub backoff: Duration,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Call {
@@ -35,6 +49,7 @@ pub struct Endpoint {
     max_tokens: usize,
     api_key: Option<String>,
     basic: Option<(String, String)>,
+    retry: Retry,
 }
 
 impl Endpoint {
@@ -44,19 +59,29 @@ impl Endpoint {
         max_tokens: usize,
         api_key: Option<String>,
         basic: Option<(String, String)>,
+        retry: Retry,
     ) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(retry.timeout)
+                .read_timeout(retry.timeout)
+                .build()
+                .unwrap_or_default(),
             url: url.into(),
             model: model.into(),
             max_tokens,
             api_key,
             basic,
+            retry,
         }
     }
 
     fn request(&self, body: &Value) -> RequestBuilder {
-        let mut rb = self.http.post(&self.url).json(body);
+        let mut rb = self
+            .http
+            .post(&self.url)
+            .json(body)
+            .timeout(self.retry.timeout);
         if let Some(key) = &self.api_key {
             rb = rb.bearer_auth(key);
         }
@@ -80,31 +105,70 @@ impl Endpoint {
         body
     }
 
+    /// The completion, retried while the endpoint is unavailable.
+    ///
+    /// A request that cannot be sent, that the endpoint refuses with a status
+    /// worth retrying (408, 409, 425, 429, 5xx) or whose stream is cut before
+    /// `[DONE]` is retried up to `retry.attempts` times, waiting
+    /// `retry.backoff`, then double, between attempts -- so an endpoint that
+    /// is down for a long time is polled until it comes back. A refusal that
+    /// is the request's own fault (401, 403, 404, 400, …) ends the turn at
+    /// once: retrying it only wastes the wait.
     pub async fn completion(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        self.stream(messages, tools).await
+        let body = self.body(messages, tools);
+        let mut attempt = 0;
+        let mut wait = self.retry.backoff;
+        loop {
+            match self.attempt(&body).await {
+                Ok(reply) => return Ok(reply),
+                Err(err) if attempt < self.retry.attempts && err.worth_retrying => {
+                    attempt += 1;
+                    theme::close();
+                    theme::note(&format!(
+                        "[{}: retrying in {} (attempt {}/{})]",
+                        err,
+                        human_wait(wait),
+                        attempt,
+                        self.retry.attempts,
+                    ));
+                    tokio::time::sleep(wait).await;
+                    wait = wait.saturating_mul(2);
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
     }
 
-    async fn stream(&self, messages: &[Value], tools: &Value) -> Result<Reply> {
-        let mut resp = self.request(&self.body(messages, tools)).send().await?;
+    /// One attempt: send, read the whole stream, and say whether a failure is
+    /// the endpoint's fault (worth retrying) or the request's own.
+    async fn attempt(&self, body: &Value) -> std::result::Result<Reply, Failure> {
+        let mut resp = match self.request(body).send().await {
+            Ok(resp) => resp,
+            // Connection refused, DNS failure, timeout, TLS: the endpoint is
+            // not answering, not the request being wrong.
+            Err(err) => return Err(Failure::new(err.to_string(), true)),
+        };
         let status = resp.status();
         if !status.is_success() {
-            return Err(format!(
-                "{status}: {}",
-                clipped(&resp.text().await.unwrap_or_default())
-            )
-            .into());
+            let text = clipped(&resp.text().await.unwrap_or_default());
+            return Err(Failure::new(format!("{status}: {text}"), retryable(status)));
         }
         let mut reply = Reply::default();
         let mut buf = String::new();
         while !reply.done {
             let future = std::pin::pin!(resp.chunk());
             tokio::select! {
-                chunk = future => match chunk? {
-                    Some(bytes) => {
+                chunk = future => match chunk {
+                    Ok(Some(bytes)) => {
                         buf.push_str(&String::from_utf8_lossy(&bytes));
-                        drain(&mut buf, &mut reply)?;
+                        drain(&mut buf, &mut reply)
+                            .map_err(|err| Failure::new(err.to_string(), true))?;
                     }
-                    None => break,
+                    // The stream was cut before `[DONE]`: the endpoint died
+                    // mid-answer. Whatever was printed is kept out of the
+                    // history -- the attempt is retried from scratch.
+                    Ok(None) => return Err(Failure::new("stream ended before [DONE]".into(), true)),
+                    Err(err) => return Err(Failure::new(err.to_string(), true)),
                 },
                 _ = tokio::signal::ctrl_c() => {
                     reply.interrupted = true;
@@ -118,6 +182,53 @@ impl Endpoint {
             theme::close();
         }
         Ok(reply)
+    }
+}
+
+/// A failed request: what went wrong, and whether the endpoint would answer
+/// differently if asked again.
+#[derive(Debug)]
+pub struct Failure {
+    message: String,
+    worth_retrying: bool,
+}
+
+impl Failure {
+    fn new(message: String, worth_retrying: bool) -> Self {
+        Self {
+            message,
+            worth_retrying,
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+/// Statuses an endpoint returns while it is unavailable or overloaded: the
+/// request was fine, the endpoint was not ready.
+fn retryable(status: StatusCode) -> bool {
+    status == StatusCode::REQUEST_TIMEOUT
+        || status == StatusCode::CONFLICT
+        || status == StatusCode::TOO_EARLY
+        || status == StatusCode::TOO_MANY_REQUESTS
+        || status.is_server_error()
+}
+
+/// A wait in human-readable units, for the retry note.
+fn human_wait(wait: Duration) -> String {
+    let secs = wait.as_secs();
+    if secs == 0 {
+        format!("{}ms", wait.as_millis())
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m{}s", secs / 60, secs % 60)
     }
 }
 
@@ -211,8 +322,20 @@ mod tests {
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
             let _ = socket.write_all(head.as_bytes());
             let _ = socket.write_all(body.as_bytes());
+            let _ = socket.write_all(b"data: [DONE]\n\n");
         });
-        let endpoint = Endpoint::new(&url, "test", 4096, None, None);
+        let endpoint = Endpoint::new(
+            &url,
+            "test",
+            4096,
+            None,
+            None,
+            Retry {
+                attempts: 0,
+                timeout: Duration::from_secs(5),
+                backoff: Duration::from_millis(0),
+            },
+        );
         let messages = vec![json!({ "role": "user", "content": "go" })];
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

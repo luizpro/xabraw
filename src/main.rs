@@ -479,7 +479,7 @@ async fn repl(
             }
             Ok(line) if line.trim() == "/help" => {
                 theme::note(&format!(
-                    "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                    "/help  /reset  /compact  /review  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
                     editor::editor_command().map_or_else(
                         || "none ($EDITOR is not set)".to_string(),
                         |(program, _)| program.to_string_lossy().into_owned(),
@@ -512,6 +512,20 @@ async fn repl(
                             theme::note(&format!("no such task: {name}").red().to_string());
                         }
                     }
+                }
+            }
+            // /review opens the last model reply in $EDITOR; the edited text
+            // becomes the prompt line, as Ctrl-E does: Enter still runs it.
+            Ok(line) if line.trim() == "/review" => {
+                let reply = messages.iter().rev().find_map(|message| {
+                    let is_reply = message["role"] == "assistant"
+                        && message["tool_calls"].is_null()
+                        && message["content"].as_str().is_some();
+                    is_reply.then(|| message["content"].as_str().unwrap().to_string())
+                });
+                match reply {
+                    Some(text) => pending = edit_line(temp, text).await?,
+                    None => theme::note(&"no model reply yet".dimmed().to_string()),
                 }
             }
             Ok(line) => {

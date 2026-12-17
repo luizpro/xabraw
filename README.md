@@ -7,6 +7,12 @@ A minimalist agent harness: a CLI that talks to any OpenAI-compatible
 `chat/completions` endpoint, built for local models. It keeps the loop small —
 stream the answer, run the tools, feed the results back, repeat.
 
+## Demo
+
+![xabraw answering a question](hello.gif)
+
+![xabraw editing a prompt with Ctrl-E](editor.gif)
+
 ## Motivation and philosophy
 
 A harness is power, in the political sense of the word. Whoever sits behind
@@ -105,6 +111,7 @@ unless set |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | per-session subdir of the temp root |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole) |
+| `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` completion tokens per request |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` seconds per tool call |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = none) |
 | `--request-attempts` | `XABRAW_REQUEST_ATTEMPTS` | `0` (no retry) |

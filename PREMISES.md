@@ -35,6 +35,15 @@ Assertions the project holds. Source of truth for implementation.
   status, and round counter `(2s, exit 0, 1/3)`.
 - Before each request, a note carries the current context size in
   human-readable units.
+- A request that cannot be sent, is refused with a retryable status (408,
+  409, 425, 429, 5xx) or whose stream is cut before `[DONE]` is retried up
+  to `--request-attempts` times (0 by default: no retry), waiting
+  `--request-backoff` seconds (5 by default), doubled on each next attempt;
+  one attempt lasts at most `--request-timeout` seconds (300 by default).
+- A refusal that is the request's own fault (401, 403, 404, 400, …) ends the
+  turn at once: retrying it only wastes the wait.
+- Between attempts the user sees a dimmed note with the error, the wait and
+  the attempt count.
 
 ## Compaction
 
@@ -56,6 +65,10 @@ Assertions the project holds. Source of truth for implementation.
 - Both are plain text, compiled in with `include_str!` and seeded into the
   config dir on first run.
 - The REPL prompt is `username path branch >`, rebuilt after every turn.
+- The bundled templates render `{{cwd}}`, `{{temp}}`, `{{config}}`, `{{tasks}}`,
+  `{{model}}`, `{{version}}`, `{{tool_timeout}}`, `{{max_tool_bytes}}` and
+  `{{max_tool_rounds}}` from the resolved command line: the prompt never lies
+  about a limit the user changed.
 
 ## Session logs
 
@@ -81,6 +94,9 @@ Assertions the project holds. Source of truth for implementation.
 - Ctrl-E in the REPL sends the current line to `$EDITOR` in a temp
   file and re-loads the edited text into the prompt; without `$EDITOR`
   it reports the error and keeps the line.
+- `/review` in the REPL opens the last model reply (the newest one without
+  tool calls) in `$EDITOR`; the edited text becomes the prompt line, as
+  Ctrl-E does. Without a previous reply, it says so.
 
 ## Dependencies
 

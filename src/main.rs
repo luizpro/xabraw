@@ -98,6 +98,12 @@ cli! {
     /// Fold the conversation to this many characters before each request (0 keeps
     /// it whole); assumes a provider with a 256k-token context.
     max_context_chars: usize, "max-context-chars", "XABRAW_MAX_CONTEXT_CHARS", default = "1048576";
+    /// Attempts after the first when the endpoint is unavailable (0: no retry).
+    request_attempts: usize, "request-attempts", "XABRAW_REQUEST_ATTEMPTS", default = "0";
+    /// Seconds one request may take before it is given up on and retried.
+    request_timeout: u64, "request-timeout", "XABRAW_REQUEST_TIMEOUT", default = "300";
+    /// Seconds to wait before the first retry; each next wait is double.
+    request_backoff: u64, "request-backoff", "XABRAW_REQUEST_BACKOFF", default = "5";
 }
 #[derive(Subcommand)]
 enum Command {
@@ -161,9 +167,9 @@ fn ensure_file(path: &Path, content: &str) -> Result<()> {
 
 /// The system prompt: the file in the config dir if present (the user may
 /// have edited it), the bundled template otherwise, plus `--system` extras.
-fn system_prompt(extra: &[String], temp: &Path) -> Result<String> {
+fn system_prompt(extra: &[String], temp: &Path, vars: &prompt::Vars) -> Result<String> {
     let path = xabraw_path("system_prompt.txt", &None)?;
-    let base = std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::system(temp));
+    let base = std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::system(temp, vars));
     Ok(extra
         .iter()
         .filter(|line| !line.trim().is_empty())
@@ -180,18 +186,24 @@ fn context_size(messages: &[Value]) -> usize {
 
 /// The compaction prompt: the file in the config dir if the user edited it,
 /// the bundled template otherwise.
-fn compaction_prompt(temp: &Path) -> Result<String> {
+fn compaction_prompt(temp: &Path, vars: &prompt::Vars) -> Result<String> {
     let path = xabraw_path("compaction_prompt.txt", &None)?;
-    Ok(std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::compaction(temp)))
+    Ok(std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::compaction(temp, vars)))
 }
 
 /// One summarising completion: head plus middle, asking for the summary.
-async fn summarise(ep: &Endpoint, head: &[Value], middle: &[Value], temp: &Path) -> Result<String> {
+async fn summarise(
+    ep: &Endpoint,
+    head: &[Value],
+    middle: &[Value],
+    temp: &Path,
+    vars: &prompt::Vars,
+) -> Result<String> {
     let mut request = head.to_vec();
     request.extend_from_slice(middle);
     request.push(json!({
         "role": "user",
-        "content": compaction_prompt(temp)?,
+        "content": compaction_prompt(temp, vars)?,
     }));
     let reply = ep.completion(&request, &json!([])).await?;
     Ok(reply.content.trim().to_string())
@@ -211,6 +223,7 @@ async fn compact(
     messages: &mut Vec<Value>,
     max_chars: usize,
     temp: &Path,
+    vars: &prompt::Vars,
     force: bool,
 ) -> bool {
     let size = |message: &Value| message.to_string().len();
@@ -257,7 +270,7 @@ async fn compact(
     let head = &messages[..1];
     let middle = &messages[1..last_user];
     let tail = messages[last_user..].to_vec();
-    let summary = match summarise(ep, head, middle, temp).await {
+    let summary = match summarise(ep, head, middle, temp, vars).await {
         Ok(text) if !text.is_empty() => text,
         _ => {
             eprintln!(
@@ -299,6 +312,8 @@ struct TurnConfig<'a> {
     max_chars: usize,
     max_bytes: usize,
     timeout: Duration,
+    /// What the prompt templates are told: model, tool limits and version.
+    vars: prompt::Vars,
     /// Temp directory: compaction reads the compaction prompt from it.
     temp: &'a Path,
 }
@@ -308,6 +323,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         rounds,
         max_chars,
         max_bytes,
+        vars,
         temp,
         timeout,
     } = cfg;
@@ -316,7 +332,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
     let definitions = tools::definitions(timeout);
     let mut left = rounds;
     loop {
-        compact(ep, messages, max_chars, temp, false).await;
+        compact(ep, messages, max_chars, temp, vars, false).await;
         let client::Reply {
             content,
             calls,
@@ -456,7 +472,7 @@ async fn repl(
             Ok(line) if line.trim() == "/compact" => {
                 let before = messages.len();
                 let total = context_size(&messages);
-                if compact(ep, &mut messages, cfg.max_chars, cfg.temp, true).await {
+                if compact(ep, &mut messages, cfg.max_chars, cfg.temp, &cfg.vars, true).await {
                     theme::note(
                         &format!(
                             "conversation compacted: {before} > {} messages, {} > {} bytes",
@@ -473,12 +489,20 @@ async fn repl(
             }
             Ok(line) if line.trim() == "/help" => {
                 theme::note(&format!(
-                    "/help  /reset  /compact  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}",
+                    "/help  /reset  /compact  /review  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}\nmodel: {}  version: {}  tool limits: {} per call, {} rounds per turn",
                     editor::editor_command().map_or_else(
                         || "none ($EDITOR is not set)".to_string(),
                         |(program, _)| program.to_string_lossy().into_owned(),
                     ),
-                    history.display()
+                    history.display(),
+                    cfg.vars.model,
+                    prompt::Vars::VERSION,
+                    if cfg.vars.max_tool_bytes == 0 {
+                        "unlimited".to_string()
+                    } else {
+                        format!("{} bytes", cfg.vars.max_tool_bytes)
+                    },
+                    cfg.vars.max_tool_rounds,
                 ));
             }
             // `/task` is a command, not a prefix: `/taskfoo` is an unknown
@@ -506,6 +530,20 @@ async fn repl(
                             theme::note(&format!("no such task: {name}").red().to_string());
                         }
                     }
+                }
+            }
+            // /review opens the last model reply in $EDITOR; the edited text
+            // becomes the prompt line, as Ctrl-E does: Enter still runs it.
+            Ok(line) if line.trim() == "/review" => {
+                let reply = messages.iter().rev().find_map(|message| {
+                    let is_reply = message["role"] == "assistant"
+                        && message["tool_calls"].is_null()
+                        && message["content"].as_str().is_some();
+                    is_reply.then(|| message["content"].as_str().unwrap().to_string())
+                });
+                match reply {
+                    Some(text) => pending = edit_line(temp, text).await?,
+                    None => theme::note(&"no model reply yet".dimmed().to_string()),
                 }
             }
             Ok(line) => {
@@ -602,21 +640,30 @@ async fn run() -> Result<()> {
             Err(err) => eprintln!("{}", format!("cannot open session log: {err}").red()),
         }
     }
+    let vars = prompt::Vars {
+        model: cli.model.clone(),
+        max_tool_bytes: cli.max_tool_bytes,
+        max_tool_rounds: cli.max_tool_rounds,
+        tool_timeout: Duration::from_secs(cli.tool_timeout.max(1)),
+    };
     let history = xabraw_path("prompt_history.txt", &cli.history)?;
     ensure_file(&history, "")?;
     ensure_file(
         &xabraw_path("system_prompt.txt", &None)?,
-        &prompt::system(&temp),
+        &prompt::system(&temp, &vars),
     )?;
     ensure_file(
         &xabraw_path("compaction_prompt.txt", &None)?,
-        &prompt::compaction(&temp),
+        &prompt::compaction(&temp, &vars),
     )?;
     let tasks = prompt::tasks_dir().ok_or("HOME is not set; cannot create the tasks dir")?;
     std::fs::create_dir_all(&tasks)?;
     ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
     if editor::editor_command().is_none() {
-        eprintln!("{}", "$EDITOR is not set: Ctrl-E cannot edit a line".yellow());
+        eprintln!(
+            "{}",
+            "$EDITOR is not set: Ctrl-E cannot edit a line".yellow()
+        );
     }
     let ep = Endpoint::new(
         &cli.url,
@@ -624,6 +671,11 @@ async fn run() -> Result<()> {
         cli.max_tokens,
         cli.api_key.clone(),
         cli.auth_user.clone().zip(cli.auth_pass.clone()),
+        client::Retry {
+            attempts: cli.request_attempts,
+            timeout: Duration::from_secs(cli.request_timeout.max(1)),
+            backoff: Duration::from_secs(cli.request_backoff),
+        },
     );
     let cfg = TurnConfig {
         rounds: cli.max_tool_rounds,
@@ -631,6 +683,7 @@ async fn run() -> Result<()> {
         max_bytes: cli.max_tool_bytes,
         timeout: Duration::from_secs(cli.tool_timeout.max(1)),
         temp: &temp,
+        vars: vars.clone(),
     };
     match cli.command {
         Some(Command::Config) => println!(
@@ -646,6 +699,9 @@ async fn run() -> Result<()> {
                 "tool_timeout_secs": cli.tool_timeout,
                 "max_tokens": cli.max_tokens,
                 "max_context_chars": cli.max_context_chars,
+                "request_attempts": cli.request_attempts,
+                "request_timeout_secs": cli.request_timeout,
+                "request_backoff_secs": cli.request_backoff,
                 "tools": tools::NAMES,
                 "cwd": std::env::current_dir()?,
             }))?
@@ -710,7 +766,7 @@ async fn run() -> Result<()> {
             let text = prompt.join(" ");
 
             let mut messages = vec![
-                json!({ "role": "system", "content": system_prompt(&cli.system, &temp)? }),
+                json!({ "role": "system", "content": system_prompt(&cli.system, &temp, &vars)? }),
                 json!({ "role": "user", "content": text }),
             ];
             turn(&ep, &mut messages, &cfg).await?;
@@ -723,7 +779,7 @@ async fn run() -> Result<()> {
                 &cfg,
                 &cli.user,
                 theme.user,
-                &system_prompt(&cli.system, &temp)?,
+                &system_prompt(&cli.system, &temp, &vars)?,
             )
             .await?
         }

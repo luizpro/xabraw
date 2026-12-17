@@ -76,11 +76,13 @@ xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 
 The prompt shows the username, the working directory (relative to `~`) and the
 current git branch: `username path branch >`, rebuilt after every turn.
-The REPL understands five lines of its own: `/help`, `/reset` (drops the
+The REPL understands six lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt),
 `/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
-conversation immediately; Tab completes the task names) and `/exit`.
+conversation immediately; Tab completes the task names), `/review` (opens the
+last model reply in `$EDITOR`; the edited text becomes the prompt line) and
+`/exit`.
 `Ctrl-E` sends the current line to `$EDITOR` in a temp file and re-loads the
 edited text into the prompt. Without `$EDITOR` set, Ctrl-E reports the error 
 and the line is kept.
@@ -105,6 +107,9 @@ unless set |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` seconds per tool call |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = none) |
+| `--request-attempts` | `XABRAW_REQUEST_ATTEMPTS` | `0` (no retry) |
+| `--request-timeout` | `XABRAW_REQUEST_TIMEOUT` | `300` seconds per attempt |
+| `--request-backoff` | `XABRAW_REQUEST_BACKOFF` | `5` seconds, doubled per retry |
 
 ## Session logs
 

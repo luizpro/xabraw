@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use colored::{Color, Colorize};
+use std::time::Duration;
 
 pub const SYSTEM_TEMPLATE: &str = include_str!("../prompts/system_prompt.txt");
 pub const COMPACTION_TEMPLATE: &str = include_str!("../prompts/compaction_prompt.txt");
@@ -68,9 +69,31 @@ fn branch() -> String {
     }
 }
 
-/// The bundled prompt template with `{{cwd}}`, `{{temp}}` and `{{config}}`
-/// substituted.
-fn render(template: &str, temp: &Path) -> String {
+/// What the bundled prompt templates need to know beyond the paths: the model
+/// in use, the tool limits and the version, all of them resolved from the
+/// command line so the prompt never lies about a limit the user changed.
+#[derive(Debug, Clone)]
+pub struct Vars {
+    /// Model name, as `--model`.
+    pub model: String,
+    /// Bytes of tool output kept per call, as `--max-tool-bytes` (0 keeps it
+    /// whole).
+    pub max_tool_bytes: usize,
+    /// Tool-call rounds per turn, as `--max-tool-rounds`.
+    pub max_tool_rounds: usize,
+    /// Seconds a tool call may run, as `--tool-timeout`.
+    pub tool_timeout: Duration,
+}
+
+impl Vars {
+    /// The crate version, compiled in.
+    pub const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+}
+
+/// The bundled prompt template with `{{cwd}}`, `{{temp}}`, `{{config}}`,
+/// `{{tasks}}`, `{{tool_timeout}}`, `{{model}}`, `{{max_tool_bytes}}`,
+/// `{{max_tool_rounds}}` and `{{version}}` substituted.
+fn render(template: &str, temp: &Path, vars: &Vars) -> String {
     let cwd = std::env::current_dir()
         .unwrap_or_default()
         .display()
@@ -89,14 +112,29 @@ fn render(template: &str, temp: &Path) -> String {
             ),
         )
         .replace("{{config}}", &config)
+        .replace(
+            "{{tool_timeout}}",
+            &format!("{}s", vars.tool_timeout.as_secs()),
+        )
+        .replace("{{model}}", &vars.model)
+        .replace(
+            "{{max_tool_bytes}}",
+            &if vars.max_tool_bytes == 0 {
+                "unlimited".to_string()
+            } else {
+                format!("{} bytes", vars.max_tool_bytes)
+            },
+        )
+        .replace("{{max_tool_rounds}}", &vars.max_tool_rounds.to_string())
+        .replace("{{version}}", Vars::VERSION)
 }
 
-pub fn system(temp_dir: &Path) -> String {
-    render(SYSTEM_TEMPLATE, temp_dir)
+pub fn system(temp_dir: &Path, vars: &Vars) -> String {
+    render(SYSTEM_TEMPLATE, temp_dir, vars)
 }
 
-pub fn compaction(temp_dir: &Path) -> String {
-    render(COMPACTION_TEMPLATE, temp_dir)
+pub fn compaction(temp_dir: &Path, vars: &Vars) -> String {
+    render(COMPACTION_TEMPLATE, temp_dir, vars)
 }
 
 /// The tasks directory inside the config dir: `<config>/tasks`. Each `.txt`

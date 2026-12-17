@@ -107,6 +107,9 @@ unless set |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole) |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` seconds per tool call |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = none) |
+| `--request-attempts` | `XABRAW_REQUEST_ATTEMPTS` | `0` (no retry) |
+| `--request-timeout` | `XABRAW_REQUEST_TIMEOUT` | `300` seconds per attempt |
+| `--request-backoff` | `XABRAW_REQUEST_BACKOFF` | `5` seconds, doubled per retry |
 
 ## Session logs
 

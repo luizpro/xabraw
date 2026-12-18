@@ -171,7 +171,10 @@ pub fn task_names() -> Vec<String> {
     names
 }
 
-/// The content of the task named `name`, read from disk on every call.
-pub fn task_text(name: &str) -> Option<String> {
-    std::fs::read_to_string(tasks_dir()?.join(format!("{name}.txt"))).ok()
+/// The content of the task named `name`, read from disk on every call and
+/// rendered like the bundled templates: a task may use the same `{{vars}}`.
+pub fn task_text(name: &str, temp_dir: &Path, vars: &Vars) -> Option<String> {
+    std::fs::read_to_string(tasks_dir()?.join(format!("{name}.txt")))
+        .ok()
+        .map(|text| render(&text, temp_dir, vars))
 }

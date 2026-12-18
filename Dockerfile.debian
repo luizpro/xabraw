@@ -1,0 +1,20 @@
+FROM rust:1.95-slim-trixie AS builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && printf 'fn main() {}\n' > src/main.rs \
+ && cargo build --release
+COPY src ./src
+COPY prompts ./prompts
+RUN touch src/main.rs && cargo build --release
+
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates vim hx tmux git patch diffutils \
+      nmap socat tcpdump dnsutils whois iproute2 ipcalc \
+      curl ffuf proxychains4 openssh-client sshpass openssl \
+      hydra john file binutils \
+ && rm -rf /var/lib/apt/lists/* \
+ && printf 'export EDITOR=hx\nexport VISUAL=hx\n' >> /etc/bash.bashrc
+COPY --from=builder /src/target/release/xabraw /usr/local/bin/xabraw
+ENTRYPOINT ["xabraw"]

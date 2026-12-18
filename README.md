@@ -53,10 +53,10 @@ That is also where most of the defaults above came from — each knob was tuned
 by watching the harness work on itself, tool rounds, clipping, compaction and
 all.
 
-Install from git with a single command (private repo: inline user and password):
+Install from crates.io with a single command:
 
 ```
-cargo install --git https://USER:PASSWORD@git.luiz.pro/xabraw/xabraw
+cargo install xabraw
 ```
 
 ## Build
@@ -64,6 +64,15 @@ cargo install --git https://USER:PASSWORD@git.luiz.pro/xabraw/xabraw
 ```
 cargo build --release
 cargo install --path .
+```
+
+## Docker
+
+A Debian image with the harness and the redteam toolset lives at
+`registry.luiz.pro/xabraw:debian` and at `ghcr.io/luizpro/xabraw:debian`:
+
+```
+docker pull ghcr.io/luizpro/xabraw:debian
 ```
 
 ## Usage

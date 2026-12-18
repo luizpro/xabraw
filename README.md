@@ -69,27 +69,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.15`:
+`ghcr.io/luizpro/xabraw:0.0.16`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.15
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.16
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.15
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.16
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.15
+  ghcr.io/luizpro/xabraw:0.0.16
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.15
+  ghcr.io/luizpro/xabraw:0.0.16
 ```
 
 ## Usage

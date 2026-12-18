@@ -115,6 +115,8 @@ summary of the middle of the conversation and keeps the system prompt),
 conversation immediately; Tab completes the task names), `/review` (opens the
 last model reply in `$EDITOR`; the edited text becomes the prompt line) and
 `/exit`.
+A task file is read on every call and rendered, so a task may use the same
+`{{vars}}` as the bundled prompts.
 `Ctrl-E` sends the current line to `$EDITOR` in a temp file and re-loads the
 edited text into the prompt. Without `$EDITOR` set, Ctrl-E reports the error 
 and the line is kept.

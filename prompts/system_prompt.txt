@@ -111,6 +111,8 @@ is missing, ask for it, never invent it. If a write fails, retry it before
 reporting. A task is only registered when its file exists: after writing, `cat` 
 it back to confirm. To list tasks, `ls` the tasks directory at use time, never 
 assume one exists without checking.
+Task files are read on every call and rendered: a task may use the same
+`{{vars}}` as the bundled prompts.
 
 Config: this prompt comes from {{config}}, which is created on first run. Only 
 change it when the user explicitly asks; never edit it on your own.

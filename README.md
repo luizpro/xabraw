@@ -66,6 +66,15 @@ cargo build --release
 cargo install --path .
 ```
 
+## Docker
+
+A Debian image with the harness and the redteam toolset lives at
+`registry.luiz.pro/xabraw:debian` and at `ghcr.io/luizpro/xabraw:debian`:
+
+```
+docker pull ghcr.io/luizpro/xabraw:debian
+```
+
 ## Usage
 
 ```

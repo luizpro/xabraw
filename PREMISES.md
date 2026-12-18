@@ -1,6 +1,7 @@
 # Premises
 
-Assertions the project holds. Source of truth for implementation.
+Assertions the project holds: the source of truth for the implementation.
+Every claim below is one the code has to keep.
 
 ## Tool execution
 
@@ -24,6 +25,9 @@ Assertions the project holds. Source of truth for implementation.
 
 - The loop is small: stream the answer, run the tools, feed the results back,
   repeat.
+- A line starting with `/` is a REPL command: it is dispatched by name and
+  never sent to the model. An unknown one (`/foo`) only shows an error;
+  no inference is needed.
 - One turn can have multiple tool-call rounds, up to `--max-tool-rounds`
   (512 by default).
 - The conversation is printed in four voices: `user`, `think`, `model`, and

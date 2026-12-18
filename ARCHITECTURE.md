@@ -11,6 +11,9 @@ and writing happen through unix tools invoked via the shell.
 The design goal is auditability. Every line in the binary was requested; the
 harness stays small enough to review by eye.
 
+Source of truth: `PREMISES.md` holds the assertions this implementation keeps.
+The sections below justify each module, type and function that exists.
+
 ## Diagram
 
 ```
@@ -19,186 +22,248 @@ harness stays small enough to review by eye.
 └──────┬──────┘
        │ REPL / run
        ▼
-┌─────────────────────────────────────────┐
-│  main.rs                                │
-│  ┌────────┐      ┌──────────────────┐   │
-│  │  Cli   │─────▶│  TurnConfig      │   │
-│  └────────┘      └──────────────────┘   │
-│       │                    │            │
-│       ▼                    ▼            │
-│  ┌────────────────────────────────────┐ │
-│  │  turn() loop                       │ │
-│  │  1. compact() if over budget       │ │
-│  │  2. ep.completion() (retry)────┼─┼──▶ client.rs (SSE stream) │
-│  │  3. push assistant message         │ │           │
-│  │  4. for each tool call:            │ │           ▼
-│  │     - print $ command              │ │    ┌─────────────┐
-│  │     - tools::exec() ───────────────┼─┼──▶│  OpenAI     │
-│  │     - clip output (LF only)        │ │    │  endpoint   │
-│  │     - push tool message            │ │    └─────────────┘
-│  │     - note (elapsed, exit, round)  │ │
-│  │  5. repeat until no calls or limit │ │
-│  └────────────────────────────────────┘ │
-│       │                    │            │
-│       ▼                    ▼            │
-│  ┌──────────┐         ┌──────────┐      │
-│  │ theme.rs │         │ log.rs   │      │
-│  │ 4 voices │         │ session  │      │
-│  └──────────┘         └──────────┘      │
-│                                         │
-│  tools.rs: shell only, sh -c, tree kill │
-│  editor.rs: Ctrl-E external editor      │
-│  prompt.rs: prompts, Vars, tasks        │
-└─────────────────────────────────────────┘
+┌─────────────────────────────────────────────┐
+│  main.rs                                    │
+│  ┌────────┐      ┌──────────────────┐       │
+│  │  Cli   │─────▶│  TurnConfig      │       │
+│  └────────┘      └──────────────────┘       │
+│       │                    │                │
+│       ▼                    ▼                │
+│  ┌────────────────────────────────────────┐ │
+│  │  repl(): dispatch /commands, then turn │ │
+│  └──────────────┬─────────────────────────┘ │
+│                 ▼                           │
+│  ┌────────────────────────────────────────┐ │
+│  │  turn() loop                           │ │
+│  │  1. compact() if over budget           │ │
+│  │  2. ep.completion() (retry) ─────────┼─┼─▶ client.rs
+│  │  3. push assistant message            │ │      (SSE stream)
+│  │  4. for each tool call:               │ │
+│  │     - print $ command                 │ │
+│  │     - tools::exec() ─────────────────┼─┼─▶ sh -c
+│  │     - clip output (LF only)           │ │      tree kill
+│  │     - push tool message               │ │
+│  │     - note (elapsed, exit, round)     │ │
+│  │  5. repeat until no calls or limit    │ │
+│  └───────────────────────────────────────┘ │
+│       │                    │               │
+│       ▼                    ▼               │
+│  ┌──────────┐         ┌──────────┐         │
+│  │ theme.rs │         │ log.rs   │         │
+│  │ 4 voices │         │ session  │         │
+│  └──────────┘         └──────────┘         │
+│                                            │
+│  editor.rs: Ctrl-E external editor         │
+│  editor_helper.rs: Tab completion          │
+│  prompt.rs: prompts, Vars, tasks           │
+└────────────────────────────────────────────┘
 ```
 
 ## Modules
 
 ### src/main.rs — entry point, CLI, REPL, turn loop
 
-The `cli!` macro declares the whole `Cli` struct from one table: each option
-maps to a field, a `--flag`, and an `XABRAW_*` environment variable, with
-optional defaults. This keeps flag definitions and their env counterparts in a
-single place.
+`cli!` is the macro that declares the whole `Cli` struct from one table: each
+option maps to a field, a `--flag`, an `XABRAW_*` environment variable, and an
+optional default. It exists so a flag and its env counterpart are defined in a
+single place and cannot drift.
 
-`Command` is the subcommand enum: `chat` (REPL or single turn), `run` (one
-turn, then exit), `config` (print resolved configuration as JSON), `prompt`
-(print the bundled system template raw), `tool` (run one tool locally), and
-`cleanup` (delete temp files).
+`Command` is the subcommand enum: `chat` (REPL, or a single turn when given a
+prompt), `run` (one turn, then exit), `config` (print the resolved configuration
+as JSON), `prompt` (print the bundled system template raw, `{{vars}}` intact),
+`tool` (run one tool locally), `cleanup` (delete the temp files of this session,
+or of every session with `--all`).
 
-`turn()` drives one conversation turn: it calls the endpoint, pushes the
-assistant message, then loops through tool calls. Each tool call prints its
-`$ command` line before execution, runs via `tools::exec`, clips the output to
-printable characters (LF kept, other control chars dropped), and feeds the
-result back as a `tool` message. Ctrl-C during a tool call interrupts it: the
-child tree is killed and the turn ends with a `[tool call interrupted by user]`
-note.
+`run()` is the single entry after `Cli::parse()`: it builds the theme and the
+creates the temp dir, installs the session recorder, seeds the config files
+(`system_prompt.txt`, `compaction_prompt.txt`, `example_task.txt`) through
+`ensure_file()`, builds the `Endpoint` with its `Retry` policy and the
+`TurnConfig`, then dispatches the subcommand. `theme_of()` turns the four
+`--color-*` names into a `Theme`, rejecting unknown colour names.
 
-`repl()` runs the interactive loop via rustyline. It understands six commands:
-`/help`, `/reset` (drop conversation, keep system prompt), `/compact` (force
-compaction), `/task <name>` (send a saved prompt), `/review` (open the last
-model reply in `$EDITOR`; the edited text becomes the prompt line, as Ctrl-E
-does), and `/exit`. Ctrl-E sends the current line to `$EDITOR` in a temp file;
-without `$EDITOR`, it reports the error and the line is kept.
+`ensure_file()` writes a file only when it does not exist: the user's edits to
+the prompts survive every later run.
 
-`compact()` folds the middle of the conversation into a summary when it exceeds
-`--max-context-chars`. The head (system prompt) and tail (newest user message
-and everything after) are kept whole; only the middle is replaced by a summary
-generated via the compaction prompt.
+`system_prompt()` reads the config-dir file if it exists (the user may have
+edited it), falls back to the bundled template, and appends the `--system`
+extra lines. `compaction_prompt()` follows the same rule for the compaction
+prompt.
 
-`TurnConfig` bundles the limits and flags shared by a turn: rounds, max chars,
-max bytes, timeout, the prompt `Vars` (model, limits, version), and the temp
-directory.
+`context_size()` is the byte count of the JSON of every message, used both for
+the context note and for the compaction decision.
+
+`temp_dir_default()` / `temp_dir()` build `$HOME/.xabraw_temp_files` plus one
+subdir per session, named like the session log, so parallel instances never mix
+files. `xabraw_path()` resolves a config-dir path, honouring the override flag.
+
+`repl()` runs the interactive loop on rustyline. Every line starting with `/`
+is a command, dispatched by name and never sent to the model; an unknown one
+(`Ok(line)` falling past every command arm) only reports an error, with no
+inference. The commands are `/help`, `/reset` (drop the conversation, keep the
+system prompt), `/compact` (force compaction), `/task <name>` (send a saved
+prompt), `/review` (open the last model reply in `$EDITOR`; the edited text
+becomes the prompt line, as Ctrl-E does) and `/exit`. An empty line is skipped;
+a non-command line is added to the history, pushed as a `user` message and sent
+to `turn()`, which saves the history before reporting a turn error so a request
+failure keeps every line typed. Ctrl-E or Ctrl-C from the editor arrives as
+`ReadlineError::Interrupted` with a queued `Request`, and `edit_line()` hands
+that line to `$EDITOR`; without `$EDITOR` the error is reported and the line is
+kept. `prompt::line()` is rebuilt at the top of every turn, so a branch switch
+shows up on the next prompt.
+
+`turn()` drives one conversation turn: compaction check, completion, the
+assistant message, then the tool-call loop bounded by `--max-tool-rounds`. Each
+call prints its `$ command` line before execution, runs via `tools::exec`,
+clips the printed output to printable characters (LF kept, other control chars
+dropped), and feeds the raw output back as a `tool` message followed by a note
+with elapsed time, exit status and round counter. An interrupted generation is
+pushed as an assistant message and the turn ends; an interrupted tool call ends
+the turn with a `[tool call interrupted by user]` note; reaching the round limit
+answers each pending call with `[tool round limit reached]`.
+
+`compact()` folds the middle of the conversation into a summary once it exceeds
+`--max-context-chars`: the head (system prompt) and the tail (newest user
+message and everything after) stay whole. `summarise()` asks the endpoint for
+one short paragraph over head plus middle; if the summary cannot be written,
+nothing is dropped.
+
+`TurnConfig` bundles the limits and flags a single turn needs — rounds, max
+chars, max bytes, tool timeout, the prompt `Vars` and the temp dir — so
+`turn()` and `compact()` take one argument instead of a list that can drift.
 
 ### src/client.rs — HTTP client, SSE streaming, Ctrl-C
 
-`Endpoint` holds the URL, model name, optional auth (bearer token or basic
-auth) and a `Retry` policy: attempts after the first, the per-attempt timeout
-and the first backoff wait (doubled on each retry). `completion()` retries
-while the endpoint is unavailable; `attempt()` sends one request and streams
-the SSE response, parsing `delta` objects into a `Reply` struct with content,
-reasoning, tool calls, and interrupted/truncated flags.
+`Retry` carries the retry policy: attempts after the first, the per-attempt
+timeout and the first backoff wait, doubled on each next attempt.
 
-`drain()` parses the SSE buffer line by line, extracting `data:` lines and
-feeding them to the reply. Tool call deltas are parsed by position (index), not
-appended, so parallel calls stay separate.
+`Endpoint` holds the HTTP client, URL, model, `max_tokens`, optional bearer
+token and basic auth, and the `Retry` policy. `completion()` retries while the
+endpoint is unavailable, showing a dimmed note with the error, the wait and the
+attempt count; `attempt()` sends one request and reads the whole stream.
 
-Ctrl-C is caught via `tokio::signal::ctrl_c()` inside a `tokio::select!`: the
-generation stops, `interrupted` is set, and the partial reply is returned. The
-caller pushes a `[generation interrupted by user]` message and breaks.
+`Call` is one tool call as it arrives: id, name and the raw JSON arguments,
+kept as text so the arguments reach the tool untouched. `Reply` is one
+completion: content, reasoning, tool calls, and the `interrupted` / `truncated`
+flags. `reasoning_of()` picks the reasoning field the endpoint used
+(`reasoning`, `reasoning_content` or `thinking`).
 
-A failed attempt comes back as a `Failure`: the message plus whether the
-endpoint would answer differently if asked again. Send failures, retryable
-statuses (408, 409, 425, 429, 5xx) and streams cut before `[DONE]` are worth
-retrying; 401, 403, 404, 400 and friends end the turn at once. Between
-attempts the user sees a dimmed note with the wait and the attempt count;
-`human_wait()` formats the wait. `retryable()` classifies the status.
+`drain()` parses the SSE buffer line by line and feeds each `data:` line to the
+reply. Tool-call deltas are merged by index, not appended, so parallel calls
+stay separate and one call is never split in two.
+
+Ctrl-C is caught with `tokio::signal::ctrl_c()` inside `tokio::select!`:
+generation stops, `interrupted` is set and the partial reply is returned, so the
+caller can push what was already produced.
+
+`Failure` is a failed attempt plus whether asking again would help: send
+failures, retryable statuses (408, 409, 425, 429, 5xx) and streams cut before
+`[DONE]` are worth retrying; 401, 403, 404, 400 end the turn at once.
+`retryable()` classifies the status, `human_wait()` formats the wait and
 `clipped()` shortens long text for display.
 
 ### src/tools.rs — shell tool execution, process tree management
 
-The only tool advertised to the model is `shell`: it runs `sh -c <command>` and
-returns stdout, stderr, and exit status. The command is wrapped in a guard that
-sweeps descendants through `/proc` before exiting, so `setsid()` children are
-killed too.
+`NAMES`, `MAX_OUTPUT` and `TOOL_TIMEOUT_SECS` are the single source of the
+advertised tool name, the default byte budget and the default timeout; the CLI
+defaults and the tool definition read them.
 
-`exec()` returns a `ShellResult` enum: `Completed(String, i32)` for normal
-completion or timeout, `Interrupted` for Ctrl-C. The shell call runs inside a
-`tokio::select!` with `tokio::signal::ctrl_c()`: on interrupt, the child tree
-is killed and `Interrupted` is returned.
+`definitions()` builds the only advertised function, `shell`, and writes the
+timeout into its description, so the model is told the real limit. `command()`
+turns a JSON argument object into the human `$ command` line.
 
-`kill_tree()` sends SIGKILL to the process group. `descendants()` reads
-`/proc/<pid>/task/<pid>/children` to find child pids. `sweep_tree()` walks down
-the tree level by level, killing each set found, so grandchildren and deeper
-descendants are caught.
+`ShellResult` is the outcome of a call: `Completed(String, i32)` with output and
+exit code, or `Interrupted` for Ctrl-C. `exec()` parses the arguments (an
+invalid JSON object comes back as an error naming the tool, never as an empty
+call) and dispatches by name; an unknown name is its own error. `shell()` runs
+`sh -c <command>` in a new process group (`process_group(0)`), inside a
+`tokio::select!` with `tokio::signal::ctrl_c()` and `tokio::time::timeout`.
 
-Output is clipped at `--max-tool-bytes` (16384 by default; `0` keeps it whole).
-Each stream (stdout, stderr) gets half the budget. Control chars are stripped
-from terminal output (LF kept), but the model sees the raw output in the tool
-message.
+`SWEEP` is the POSIX shell function injected around the command: it kills the
+descendants found under `/proc` before `sh` exits, so a child that called
+`setsid()` and left the process group dies too. The sweep walks down from `$$`
+and keeps a seen set, so a child that keeps spawning children cannot loop it
+forever, and the agent's own chain is never signalled.
 
-Timeout is `--tool-timeout` (120s by default). On timeout, the call returns
-`error: shell killed after <n>s (timeout)` with status 124.
-
+`kill_tree()` kills the process group led by the pid, and reports false when
+the kill says "no such process": the pid was recycled, so the group is left
+alone. `descendants()` reads `/proc/<pid>/task/<pid>/children`;
+`sweep_tree()` is the Rust half of the kill, used after a Ctrl-C or a timeout.
+`clipped()` cuts each stream at half the byte budget, on a char boundary.
 ### src/theme.rs — four-voice output printer
 
-The conversation is printed in four voices: `user`, `think`, `model`, and
-`shell`. Each voice has its own ANSI colour (`--color-*` flags) and a bold
-label. A voice never shares a line with another one.
+`Voice` names the four voices: `User`, `Think`, `Model` and `Shell`. `Theme`
+holds one ANSI colour per voice, `Labels` one bold label per voice
+(`Labels::label` maps a voice to its label).
 
-`Printer` holds the colours and labels. `write()` prints labelled text,
-`unlabeled()` prints without a label (for tool output under its `$ command`
-input), `newline()` starts a bare line, `close()` ends the current line, and
-`note()` prints a dimmed annotation (elapsed time, exit status, round counter,
-context size).
+`Printer` holds the theme, the labels and the voice that wrote last
+(`open`). It exists so a voice never shares a line with another one: switching
+voices closes the current line first. `write()` prints labelled text,
+`unlabeled()` prints without a label (tool output under its `$ command`),
+`newline()` starts a bare line, `close()` ends the current one.
 
-The `$ command` line is printed as soon as the call arrives, before it runs, so
-a slow command does not look like a hung inference. Tool output arrives
-unlabeled, followed by a note with elapsed time, exit status, and round counter
-`(2s, exit 0, 1/3)`.
+`install()` stores the printer in a thread-local, and `write()`, `unlabeled()`,
+`newline()`, `close()` and `note()` are the free functions every other module
+calls; `note()` prints a dimmed annotation (elapsed time, exit status, round
+counter, context size, errors).
 
 ### src/log.rs — plain-text session recorder
 
-Every session writes itself to
-`$HOME/.xabraw_sessions/<user>-<start time>-<pid>.txt`
-named after its start time. The log holds the conversation exactly as the user
-saw it: labels, voices, and notes included, with colours and control chars
-stripped out (LF kept, TAB dropped). The log is best effort; a failure to write
-it never interrupts the conversation.
+`Recorder` wraps the session file handle: `new()` creates the file under the
+sessions dir, `append()` writes text best effort — a failing log never
+interrupts the conversation. `printable()` strips colours and control chars,
+keeping LF and dropping TAB.
 
-`Recorder` wraps a file handle. `install()` sets it up, `write()` appends text.
+`sessions_root()` is `$HOME/.xabraw_sessions`, `session_name()` names a session
+after its user and start time (`<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>`), the same
+name the temp dir uses. The thread-local `RECORDER` plus `install()` and
+`write()` give the rest of the code a single logging call, so the mirror stays
+next to the printer.
 
 ### src/prompt.rs — system prompt, compaction prompt, tasks
 
-The system prompt is bundled via `include_str!("../prompts/system_prompt.txt")`
-and written to `$HOME/.config/xabraw/` on first run. The user can edit it there
-to customise the agent. The compaction prompt works the same way.
+`SYSTEM_TEMPLATE` and `COMPACTION_TEMPLATE` are the bundled prompts, compiled
+in with `include_str!`. `config_dir()` is `$HOME/.config/xabraw`, falling back
+to `home/xabraw` when the config convention is missing.
 
-`Vars` carries what the templates need beyond the paths: the model in use, the
-tool limits and the version, resolved from the command line, so the prompt
-never lies about a limit the user changed. `render()` substitutes the template
-variables (`{{cwd}}`, `{{temp}}`, `{{config}}`, `{{tasks}}`, `{{model}}`,
-`{{version}}`, `{{tool_timeout}}`, `{{max_tool_bytes}}`, `{{max_tool_rounds}}`)
-with runtime values. `line()` builds the REPL prompt: `username path branch >`,
-rebuilt after every turn.
+`line()` builds the REPL prompt, `user path branch > `, reading the cwd and the
+git branch again on every call so a branch switch shows up on the next prompt.
+`short_path()` abbreviates the cwd relative to `~`, `branch()` reads the current
+git branch.
 
-`tasks_dir()` points to `$HOME/.config/xabraw/tasks/`. Each task is one `.txt`
-file; the filename without extension is the task name. `task_names()` lists
-them, `task_text()` reads one.
+`Vars` carries what the templates need beyond the paths — the model, the tool
+limits and the version (`Vars::VERSION` from `CARGO_PKG_VERSION`), resolved from
+the command line, so the prompt never lies about a limit the user changed.
+`render()` substitutes `{{cwd}}`, `{{temp}}`, `{{config}}`, `{{tasks}}`,
+`{{model}}`, `{{version}}`, `{{tool_timeout}}`, `{{max_tool_bytes}}` and
+`{{max_tool_rounds}}`; `system()` and `compaction()` render the bundled
+templates.
+
+`tasks_dir()`, `task_names()` and `task_text()` are the tasks API: one `.txt`
+file per task, the filename without extension being the name, listed and read
+from disk every time, never cached.
 
 ### src/editor.rs — external editor integration
 
-Ctrl-E in the REPL sends the current line to `$EDITOR`. `Request` wraps the
-line text. `queue()` holds pending edit requests. `run_editor()` spawns the
-editor on a temp file and returns the edited text. `temp_file()` creates a
-unique path under the session's temp dir.
+`LineEditor` is the rustyline editor with the helper attached. `line_editor()`
+binds Ctrl-E to `EditHandler`. `Request` wraps the line text the handler
+queued; `queue()` is its thread-local store and `take_requests()` drains it,
+which is how the REPL learns that Ctrl-E or Ctrl-C interrupted the readline.
+`editor_command()` resolves `$EDITOR` (`None` when it is not set) and
+`run_editor()` spawns it on a file and returns the edited text. `temp_file()`
+builds a unique path per request: milliseconds alone collide between two
+sessions started in the same millisecond, so the pid and an in-process counter
+are part of the name.
 
 ### src/editor_helper.rs — rustyline completer
 
-`EditorHelper` implements rustyline's `Helper` trait. It provides command
-completion for the REPL commands (`/exit`, `/reset`, `/compact`, `/help`,
-`/task`) and task-name completion after `/task `. `CommandCompleter` is the
-completer struct.
+`EditorHelper` derives rustyline's `Helper`, `Highlighter` and `Validator` and
+holds no state; its `Hinter` impl exists only to satisfy the trait bound.
+`Command` is a completion candidate whose display and replacement are the same
+text. `CommandCompleter` completes the `/...` subcommands from `COMMANDS`,
+which must stay in step with the command arms of the REPL loop. task_names_at()
+offers the task names after `/task `, read on every Tab, and returns the start
+  of the typed word so rustyline replaces it instead of duplicating it. History
+entries are never offered as completions; search stays on rustyline's Ctrl-R.
 
 ## Key design choices
 
@@ -207,6 +272,8 @@ completer struct.
   through unix tools (`file`, `strings`, `od`, `wc -c`), not a raw dump.
 - No dedicated read/write tools on purpose: the user keeps total command of
   what exists. Every line was requested.
+- `/` lines are commands, never prompts: an unknown command only shows an
+  error, so no inference is spent on a typo.
 - Tool output is clipped and printable-only for the terminal; the model still
   sees the raw output in the tool message.
 - Compaction keeps the head (system prompt) and tail (newest request) whole;

@@ -240,7 +240,8 @@ templates.
 
 `tasks_dir()`, `task_names()` and `task_text()` are the tasks API: one `.txt`
 file per task, the filename without extension being the name, listed and read
-from disk every time, never cached.
+from disk every time, never cached. `task_text()` renders the file through
+`render()`, so a task may use the same `{{vars}}` as the bundled prompts.
 
 ### src/editor.rs — external editor integration
 

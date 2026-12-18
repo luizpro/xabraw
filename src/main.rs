@@ -519,7 +519,7 @@ async fn repl(
                         .to_string(),
                     );
                 } else {
-                    match prompt::task_text(name) {
+                    match prompt::task_text(name, temp, &cfg.vars) {
                         Some(text) => {
                             theme::close();
                             messages.push(json!({ "role": "user", "content": text }));

@@ -92,6 +92,8 @@ Every claim below is one the code has to keep.
 - Each task is one `.txt` file in `$HOME/.config/xabraw/tasks/`. The filename
   without extension is the task name.
 - To create a task, write the prompt into `<tasks>/<name>.txt`.
+- A task is read from disk on every call and rendered like the bundled
+  templates, so it may use the same `{{vars}}`.
 
 ## Editor
 

@@ -17,4 +17,4 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && printf 'export EDITOR=hx\nexport VISUAL=hx\n' >> /etc/bash.bashrc
 COPY --from=builder /src/target/release/xabraw /usr/local/bin/xabraw
-ENTRYPOINT ["xabraw"]
+ENTRYPOINT ["bash"]

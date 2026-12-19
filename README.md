@@ -54,10 +54,31 @@ That is also where most of the defaults above came from — each knob was tuned
 by watching the harness work on itself, tool rounds, clipping, compaction and
 all.
 
-Install from crates.io with a single command:
+## Install
+
+From crates.io, with a Rust toolchain:
 
 ```
 cargo install xabraw
+```
+
+Or the AppImage, with no toolchain. It needs glibc 2.39 or newer and nothing
+else: the only dependencies are libc, libm and libgcc_s from the host, and
+the TLS roots are compiled in, so no CA bundle is read.
+
+```
+curl -L -o xabraw.AppImage \
+  https://github.com/luizpro/xabraw/releases/download/v0.0.21/\
+  xabraw-0.0.21-x86_64.AppImage
+chmod +x xabraw.AppImage
+./xabraw.AppImage
+```
+
+To put it on `PATH`:
+
+```
+mkdir -p ~/.local/bin
+mv xabraw.AppImage ~/.local/bin/xabraw
 ```
 
 ## Build

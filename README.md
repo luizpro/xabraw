@@ -69,27 +69,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.18`:
+`ghcr.io/luizpro/xabraw:0.0.19`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.18
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.19
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.18
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.19
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.18
+  ghcr.io/luizpro/xabraw:0.0.19
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.18
+  ghcr.io/luizpro/xabraw:0.0.19
 ```
 
 ## Usage
@@ -195,7 +195,8 @@ inference. Tool output arrives unlabeled (the `$`
 only marks the command, never what it printed), followed by a note with the
 friendly elapsed time, the exit status and the round counter
 (`(2s, exit 0, 1/3)`). Before each request, a note carries the current context
-size in human-readable units.
+size, the elapsed time and the completion rate in raw tokens per second
+(`(9.57 kB, 312ms, 115 tok/s)`).
 
 ## FAQ
 
@@ -220,9 +221,9 @@ all on screen.
 
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor 
-keys), `colored`
-(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff` (tool
-elapsed time) and `humansize` (context size note).
+ keys), `colored`
+(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff`
+(elapsed time) and `humansize` (context size and completion rate notes).
 
 
 ## Prompts

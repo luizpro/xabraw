@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
@@ -32,6 +32,10 @@ pub struct Reply {
     pub calls: Vec<Call>,
     pub interrupted: bool,
     pub truncated: bool,
+    /// Completion tokens the endpoint counted, when the stream carried usage.
+    pub completion_tokens: Option<u64>,
+    /// How long the request took, from send to `[DONE]`.
+    pub elapsed: Duration,
     done: bool,
 }
 
@@ -97,6 +101,7 @@ impl Endpoint {
             "messages": messages,
             "tools": tools,
             "stream": true,
+            "stream_options": { "include_usage": true },
         });
         if self.max_tokens > 0 {
             body.as_object_mut()
@@ -142,6 +147,7 @@ impl Endpoint {
     /// One attempt: send, read the whole stream, and say whether a failure is
     /// the endpoint's fault (worth retrying) or the request's own.
     async fn attempt(&self, body: &Value) -> std::result::Result<Reply, Failure> {
+        let start = Instant::now();
         let mut resp = match self.request(body).send().await {
             Ok(resp) => resp,
             // Connection refused, DNS failure, timeout, TLS: the endpoint is
@@ -181,6 +187,7 @@ impl Endpoint {
         } else {
             theme::close();
         }
+        reply.elapsed = start.elapsed();
         Ok(reply)
     }
 }
@@ -252,6 +259,12 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
             == Some("length")
         {
             reply.truncated = true;
+        }
+        if let Some(tokens) = value
+            .pointer("/usage/completion_tokens")
+            .and_then(Value::as_u64)
+        {
+            reply.completion_tokens = Some(tokens);
         }
         let delta = value.pointer("/choices/0/delta");
         if let Some(text) = delta.and_then(|d| d.get("content")).and_then(Value::as_str) {

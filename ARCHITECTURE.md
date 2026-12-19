@@ -38,13 +38,14 @@ The sections below justify each module, type and function that exists.
 │  │  1. compact() if over budget           │ │
 │  │  2. ep.completion() (retry) ─────────┼─┼─▶ client.rs
 │  │  3. push assistant message            │ │      (SSE stream)
-│  │  4. for each tool call:               │ │
+│  │  4. note (context, elapsed, rate)     │ │
+│  │  5. for each tool call:               │ │
 │  │     - print $ command                 │ │
 │  │     - tools::exec() ─────────────────┼─┼─▶ sh -c
 │  │     - clip output (LF only)           │ │      tree kill
 │  │     - push tool message               │ │
 │  │     - note (elapsed, exit, round)     │ │
-│  │  5. repeat until no calls or limit    │ │
+│  │  6. repeat until no calls or limit    │ │
 │  └───────────────────────────────────────┘ │
 │       │                    │               │
 │       ▼                    ▼               │
@@ -112,14 +113,16 @@ kept. `prompt::line()` is rebuilt at the top of every turn, so a branch switch
 shows up on the next prompt.
 
 `turn()` drives one conversation turn: compaction check, completion, the
-assistant message, then the tool-call loop bounded by `--max-tool-rounds`. Each
-call prints its `$ command` line before execution, runs via `tools::exec`,
-clips the printed output to printable characters (LF kept, other control chars
-dropped), and feeds the raw output back as a `tool` message followed by a note
-with elapsed time, exit status and round counter. An interrupted generation is
-pushed as an assistant message and the turn ends; an interrupted tool call ends
-the turn with a `[tool call interrupted by user]` note; reaching the round limit
-answers each pending call with `[tool round limit reached]`.
+assistant message, then the tool-call loop bounded by `--max-tool-rounds`. After
+each completion a note prints the context size, the elapsed time and the
+completion rate in raw tokens per second. Each call prints its `$ command`
+line before execution, runs via `tools::exec`, clips the printed output to
+printable characters (LF kept, other control chars dropped), and feeds the raw
+output back as a `tool` message followed by a note with elapsed time, exit
+status and round counter. An interrupted generation is pushed as an assistant
+message and the turn ends; an interrupted tool call ends the turn with a
+`[tool call interrupted by user]` note; reaching the round limit answers each
+pending call with `[tool round limit reached]`.
 
 `compact()` folds the middle of the conversation into a summary once it exceeds
 `--max-context-chars`: the head (system prompt) and the tail (newest user
@@ -143,9 +146,10 @@ attempt count; `attempt()` sends one request and reads the whole stream.
 
 `Call` is one tool call as it arrives: id, name and the raw JSON arguments,
 kept as text so the arguments reach the tool untouched. `Reply` is one
-completion: content, reasoning, tool calls, and the `interrupted` / `truncated`
-flags. `reasoning_of()` picks the reasoning field the endpoint used
-(`reasoning`, `reasoning_content` or `thinking`).
+completion: content, reasoning, tool calls, the `interrupted` / `truncated`
+flags, the endpoint-counted completion tokens and the request elapsed time.
+`reasoning_of()` picks the reasoning field the endpoint used (`reasoning`,
+`reasoning_content` or `thinking`).
 
 `drain()` parses the SSE buffer line by line and feeds each `data:` line to the
 reply. Tool-call deltas are merged by index, not appended, so parallel calls

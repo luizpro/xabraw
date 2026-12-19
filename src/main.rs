@@ -338,10 +338,20 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             calls,
             interrupted,
             truncated,
+            completion_tokens,
+            elapsed,
             ..
         } = ep.completion(messages, &definitions).await?;
-        let ctx = format!("({})", format_size(context_size(messages), DECIMAL));
-        theme::note(&ctx);
+        let ctx = format_size(context_size(messages), DECIMAL);
+        let secs = elapsed.as_secs_f64();
+        let rate = match completion_tokens {
+            Some(tokens) if secs > 0.0 => format!(", {} tok/s", (tokens as f64 / secs) as u64),
+            _ => String::new(),
+        };
+        let time = PRINTER.duration_to_string(&SignedDuration::from_millis(
+            elapsed.as_millis().try_into().unwrap_or(i64::MAX),
+        ));
+        theme::note(&format!("({ctx}, {time}{rate})"));
         theme::close();
         if truncated {
             theme::note(

@@ -1,6 +1,6 @@
 [package]
 name = "xabraw"
-version = "0.0.19"
+version = "0.0.21"
 edition = "2024"
 description = "Minimalist agent harness speaking OpenAI-compatible chat completions, built for local endpoints"
 license = "MIT"

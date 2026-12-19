@@ -27,7 +27,8 @@ want an integration, drop an executable on your PATH and that's it.
 This tool exists because none of the paid or open-source options out there
 let you interact properly with a terminal text editor. Write a prompt, stop,
 edit it the way you know how to edit, and only then send it. That's what
-Ctrl+E does here: throws the line at $EDITOR and reloads whatever you wrote.
+Ctrl+E does here: throws the line at --editor ($EDITOR) and reloads whatever
+you wrote.
 Sounds like a detail; it is the detail.
 
 And it's a tool for people who care about the process. That's why the default
@@ -69,27 +70,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.19`:
+`ghcr.io/luizpro/xabraw:0.0.21`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.19
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.21
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.19
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.21
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.19
+  ghcr.io/luizpro/xabraw:0.0.21
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.19
+  ghcr.io/luizpro/xabraw:0.0.21
 ```
 
 ## Usage
@@ -113,14 +114,15 @@ conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt),
 `/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
 conversation immediately; Tab completes the task names), `/review` (opens the
-last model reply in `$EDITOR`; the edited text becomes the prompt line) and
-`/exit`. A `/` counts as a subcommand only as the first non-blank character of
-the line; a line with `/` anywhere else is a prompt. An unknown subcommand only
-prints an error, with no inference.
+last model reply in the editor; the edited text becomes the prompt line) and
+`/exit`. A line whose first non-blank characters are `/` is a command; a line
+whose first non-blank characters are `//` runs the rest of the line as a shell
+command and prints its output, with no inference. A `/` anywhere else is part
+of a prompt. An unknown subcommand only prints an error, with no inference.
 A task file is read on every call and rendered, so a task may use the same
 `{{vars}}` as the bundled prompts.
-`Ctrl-E` sends the current line to `$EDITOR` in a temp file and re-loads the
-edited text into the prompt. Without `$EDITOR` set, Ctrl-E reports the error 
+`Ctrl-E` sends the current line to the editor in a temp file and re-loads the
+edited text into the prompt. Without `--editor` (`$EDITOR`) set, Ctrl-E reports
 and the line is kept.
 
 Every flag is also readable from the environment (clap `env` support):
@@ -139,6 +141,7 @@ unless set |
 | `--user` | `USER` (native) | prompt name (`user path branch >`) |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | per-session subdir of the temp root |
+| `--editor` | `EDITOR` | editor for `Ctrl-E` and `/review`; off when unset |
 | `--max-tool-rounds` | `XABRAW_MAX_TOOL_ROUNDS` | `512` |
 | `--max-tool-bytes` | `XABRAW_MAX_TOOL_BYTES` | `16384` (`0` = keep whole) |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` completion tokens per request |

@@ -26,8 +26,9 @@ Every claim below is one the code has to keep.
 - The loop is small: stream the answer, run the tools, feed the results back,
   repeat.
 - A line starting with `/` is a REPL command: it is dispatched by name and
-  never sent to the model. An unknown one (`/foo`) only shows an error;
-  no inference is needed.
+  never sent to the model, and `//` runs the rest of the line as a shell
+  command. An unknown one (`/foo`) only shows an error; no inference is
+  needed.
 - One turn can have multiple tool-call rounds, up to `--max-tool-rounds`
   (512 by default).
 - The conversation is printed in four voices: `user`, `think`, `model`, and
@@ -97,13 +98,35 @@ Every claim below is one the code has to keep.
 
 ## Editor
 
-- Ctrl-E in the REPL sends the current line to `$EDITOR` in a temp
-  file and re-loads the edited text into the prompt; without `$EDITOR`
-  it reports the error and keeps the line.
+- The editor comes from `--editor` (`$EDITOR`), and `clap` resolves it: the
+  value reaches the REPL through `Cli`, never read from `std::env` by hand.
+- Ctrl-E in the REPL sends the current line to the editor in a temp file and
+  re-loads the edited text into the prompt; without `--editor` (`$EDITOR`) it
+  reports the error and keeps the line.
 - `/review` in the REPL opens the last model reply (the newest one without
-  tool calls) in `$EDITOR`; the edited text becomes the prompt line, as
+  tool calls) in the editor; the edited text becomes the prompt line, as
   Ctrl-E does. Without a previous reply, it says so.
 
+## Command line
+
+- Every environment variable is read by `clap`, through the option's `env`
+  attribute: the environment is resolved by the parser, never read from
+  `std::env` by hand in the code.
+- `clap` is used with the derive macros: the `Cli` carries `#[derive(Parser)]`
+  and every option carries `#[arg(...)]`, and `Command` carries
+  `#[derive(Subcommand)]`. No hand-built command tree.
+- Both premises are asserted in `src/main.rs` (`_premises`): the compiler
+  checks that `Cli` implements `clap::Parser` and `Command`
+  `clap::Subcommand`, which only the derive macros provide.
+
+## Dependencies
+
+- Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
+  SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor
+  keys), `colored` (output), `serde`/`serde_json` (payloads), `dirs` (home
+  directory), `jiff` (tool elapsed time) and `humansize` (context size note).
+
+## Philosophy
 ## Dependencies
 
 - Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,

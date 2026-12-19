@@ -81,6 +81,8 @@ cli! {
     auth_user: Option<String>, "auth-user", "XABRAW_AUTH_USER";
     /// Basic auth password.
     auth_pass: Option<String>, "auth-pass", "XABRAW_AUTH_PASS";
+    /// Editor for Ctrl-E and /review; $EDITOR is the fallback.
+    editor: Option<String>, "editor", "EDITOR";
     /// Extra system prompt lines.
     system: Vec<String>, "system", "XABRAW_SYSTEM", extra = num_args = 1;
     /// Temp directory.
@@ -312,10 +314,34 @@ struct TurnConfig<'a> {
     max_chars: usize,
     max_bytes: usize,
     timeout: Duration,
+    /// Editor for Ctrl-E and /review, from `--editor` (`$EDITOR`).
+    editor: Option<String>,
     /// What the prompt templates are told: model, tool limits and version.
     vars: prompt::Vars,
     /// Temp directory: compaction reads the compaction prompt from it.
     temp: &'a Path,
+}
+
+/// Run one shell command from the REPL and print its output the way a tool
+/// call does: the `$` line first, then the output on its own bare line. No
+/// inference is spent.
+async fn shell(command: &str, cfg: &TurnConfig<'_>) {
+    let args = json!({ "command": command }).to_string();
+    theme::close();
+    theme::write(Voice::Shell, &tools::command(&args));
+    match tools::exec("shell", &args, cfg.max_bytes, cfg.timeout).await {
+        tools::ShellResult::Interrupted => {
+            theme::note(&"[shell call interrupted by user]".red().to_string());
+        }
+        tools::ShellResult::Completed(output, _) => {
+            theme::newline(Voice::Shell);
+            let printable = output
+                .chars()
+                .filter(|c| !c.is_control() || *c == '\n')
+                .collect::<String>();
+            theme::unlabeled(Voice::Shell, &printable);
+        }
+    }
 }
 
 async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) -> Result<()> {
@@ -326,6 +352,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         vars,
         temp,
         timeout,
+        editor: _,
     } = cfg;
     let (rounds, max_chars, max_bytes, timeout, temp) =
         (*rounds, *max_chars, *max_bytes, *timeout, temp);
@@ -499,9 +526,9 @@ async fn repl(
             }
             Ok(line) if line.trim_start() == "/help" => {
                 theme::note(&format!(
-                    "/help  /reset  /compact  /review  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}\nmodel: {}  version: {}  tool limits: {} per call, {} rounds per turn",
-                    editor::editor_command().map_or_else(
-                        || "none ($EDITOR is not set)".to_string(),
+                    "/help  /reset  /compact  /review  /task <name>  // <command>  /exit\nCtrl-E edits the line in {}.\nhistory: {}\nmodel: {}  version: {}  tool limits: {} per call, {} rounds per turn",
+                    editor::editor_command(&cfg.editor).map_or_else(
+                        || "none (no --editor, $EDITOR unset)".to_string(),
                         |(program, _)| program.to_string_lossy().into_owned(),
                     ),
                     history.display(),
@@ -552,8 +579,21 @@ async fn repl(
                     is_reply.then(|| message["content"].as_str().unwrap().to_string())
                 });
                 match reply {
-                    Some(text) => pending = edit_line(temp, text).await?,
+                    Some(text) => pending = edit_line(temp, &cfg.editor, text).await?,
                     None => theme::note(&"no model reply yet".dimmed().to_string()),
+                }
+            }
+            // `//` is the shell: the rest of the line runs as a command and
+            // its output is printed, with no inference spent.
+            Ok(line) if line.trim_start() == "//" || line.trim_start().starts_with("// ") => {
+                // The line goes into history with its `//`, so a later run of
+                // that history entry is the same shell call.
+                editor.add_history_entry(line.as_str())?;
+                let command = line.trim_start()[2..].trim();
+                if command.is_empty() {
+                    theme::note(&"usage: // <command>".dimmed().to_string());
+                } else {
+                    shell(command, cfg).await;
                 }
             }
             // An unknown subcommand only prints a note: no inference is spent.
@@ -578,7 +618,7 @@ async fn repl(
                 }
             }
             Err(ReadlineError::Interrupted) => match editor::take_requests().pop() {
-                Some(editor::Request(line)) => pending = edit_line(temp, line).await?,
+                Some(editor::Request(line)) => pending = edit_line(temp, &cfg.editor, line).await?,
                 None => break,
             },
             Err(ReadlineError::Eof) => break,
@@ -593,9 +633,9 @@ async fn repl(
 ///
 /// The editor blocks the thread (it owns the terminal), so it runs on a
 /// blocking task while the async runtime keeps going.
-async fn edit_line(temp: &Path, line: String) -> Result<Option<String>> {
-    let Some((program, args)) = editor::editor_command() else {
-        eprintln!("{}", "$EDITOR is not set; cannot edit the line".red());
+async fn edit_line(temp: &Path, editor: &Option<String>, line: String) -> Result<Option<String>> {
+    let Some((program, args)) = editor::editor_command(editor) else {
+        eprintln!("{}", "no editor: cannot edit the line".red());
         return Ok(Some(line));
     };
     let path = editor::temp_file(temp);
@@ -677,11 +717,8 @@ async fn run() -> Result<()> {
     let tasks = prompt::tasks_dir().ok_or("HOME is not set; cannot create the tasks dir")?;
     std::fs::create_dir_all(&tasks)?;
     ensure_file(&tasks.join("example_task.txt"), prompt::EXAMPLE_TASK)?;
-    if editor::editor_command().is_none() {
-        eprintln!(
-            "{}",
-            "$EDITOR is not set: Ctrl-E cannot edit a line".yellow()
-        );
+    if editor::editor_command(&cli.editor).is_none() {
+        eprintln!("{}", "no editor: Ctrl-E and /review cannot edit".yellow());
     }
     let ep = Endpoint::new(
         &cli.url,
@@ -701,6 +738,7 @@ async fn run() -> Result<()> {
         max_bytes: cli.max_tool_bytes,
         timeout: Duration::from_secs(cli.tool_timeout.max(1)),
         temp: &temp,
+        editor: cli.editor.clone(),
         vars: vars.clone(),
     };
     match cli.command {
@@ -823,4 +861,17 @@ fn theme_of(cli: &Cli) -> Result<Theme> {
         model: parse(&cli.color_model)?,
         shell: parse(&cli.color_shell)?,
     })
+}
+
+// Premises asserted here: PREMISES.md is the source of trust, and this file
+// has to reflect it. The two bounds below are checked by the compiler: `Cli`
+// only implements `clap::Parser` through the derive macros of the `cli!`
+// table, and `Command` only implements `clap::Subcommand` through its derive.
+// That table passes every option's environment to clap (`env = $env`), so the
+// environment is resolved by clap and never read by hand.
+fn _premises() {
+    fn parser<T: clap::Parser>() {}
+    fn subcommand<T: clap::Subcommand>() {}
+    parser::<Cli>();
+    subcommand::<Command>();
 }

@@ -62,10 +62,9 @@ pub fn take_requests() -> Vec<Request> {
     std::mem::take(&mut *queue().borrow_mut())
 }
 
-/// Editor to launch: `$EDITOR`. `None` when it is not set.
-pub fn editor_command() -> Option<(OsString, Vec<String>)> {
-    let raw = std::env::var_os("EDITOR").map(|v| v.to_string_lossy().into_owned())?;
-    let mut words = raw.split_whitespace().map(str::to_string);
+/// Editor to launch: the `--editor` value. `None` when it is not set.
+pub fn editor_command(editor: &Option<String>) -> Option<(OsString, Vec<String>)> {
+    let mut words = editor.as_deref()?.split_whitespace().map(str::to_string);
     let program = words.next()?;
     Some((OsString::from(program), words.collect()))
 }

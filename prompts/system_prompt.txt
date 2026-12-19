@@ -14,8 +14,8 @@ status. Commands are killed after {{tool_timeout}}; keep work incremental.
 Working rules:
 - coreutils is always available (sh, sed, awk, grep, find, xargs, sort, uniq, 
 cut, tr, head, tail, wc, dd, curl). There are no dedicated read/write tool 
-calls: read with `cat`, `sed -n`, `grep`; write with `patch` for precise edits; 
-reserve `cat > file`, `sed -i` and `tee` for new files.
+calls: read with `cat`, `sed -n`, `grep`; write with `patch`, for edits 
+and for new files alike. Reserve `cat > file`, `sed -i` and `tee`.
 - Prefer these when present: `rg` (fast search), `jq` (JSON), `yq` (YAML), 
 `diff` and `patch` (exact edits), `curl` (HTTP), `nc` (network debugging). 
 Check with `command -v` before relying on them.
@@ -29,6 +29,7 @@ pattern path`, `find . -name '*.rs' | xargs grep -ln todo`, then narrow with
 `head`, `tail`, `awk`, `sed -n`, `wc -l`. Summarise what you found.
 - The toolcall that executes sh commands is visible for the user. The user 
 prefers pretty commands.
+- Be economic on temp files: prefer pipes and heredocs (`<<'EOF'`) over files.
 - Put every temporary file under {{temp}}, creating directories as needed; 
 never scatter temp files in the working tree.
 - Report file paths and command output literally, not from memory.

@@ -96,14 +96,14 @@ the context note and for the compaction decision.
 subdir per session, named like the session log, so parallel instances never mix
 files. `xabraw_path()` resolves a config-dir path, honouring the override flag.
 
-`repl()` runs the interactive loop on rustyline. Every line starting with `/`
-is a command, dispatched by name and never sent to the model; an unknown one
-(`Ok(line)` falling past every command arm) only reports an error, with no
-inference. The commands are `/help`, `/reset` (drop the conversation, keep the
-system prompt), `/compact` (force compaction), `/task <name>` (send a saved
-prompt), `/review` (open the last model reply in `$EDITOR`; the edited text
-becomes the prompt line, as Ctrl-E does) and `/exit`. An empty line is skipped;
-a non-command line is added to the history, pushed as a `user` message and sent
+`repl()` runs the interactive loop on rustyline. A line whose first non-blank
+character is `/` is a command, dispatched by name and never sent to the model;
+`/` anywhere else keeps the line a prompt. An unknown command reaches a
+dedicated arm that only reports an error, with no inference. The commands are
+`/help`, `/reset` (drop the conversation, keep the system prompt), `/compact`
+(force compaction), `/task <name>` (send a saved prompt), `/review` (open the
+last model reply in `$EDITOR`; the edited text becomes the prompt line, as
+Ctrl-E does) and `/exit`. An empty line is skipped; a non-command line is added
 to `turn()`, which saves the history before reporting a turn error so a request
 failure keeps every line typed. Ctrl-E or Ctrl-C from the editor arrives as
 `ReadlineError::Interrupted` with a queued `Request`, and `edit_line()` hands

@@ -464,12 +464,12 @@ async fn repl(
         };
         match line {
             Ok(line) if line.trim().is_empty() => continue,
-            Ok(line) if line.trim() == "/exit" => break,
-            Ok(line) if line.trim() == "/reset" => {
+            Ok(line) if line.trim_start() == "/exit" => break,
+            Ok(line) if line.trim_start() == "/reset" => {
                 messages = vec![json!({ "role": "system", "content": system })];
                 theme::note(&"conversation reset".dimmed().to_string());
             }
-            Ok(line) if line.trim() == "/compact" => {
+            Ok(line) if line.trim_start() == "/compact" => {
                 let before = messages.len();
                 let total = context_size(&messages);
                 if compact(ep, &mut messages, cfg.max_chars, cfg.temp, &cfg.vars, true).await {
@@ -487,7 +487,7 @@ async fn repl(
                     theme::note(&"nothing to compact".dimmed().to_string());
                 }
             }
-            Ok(line) if line.trim() == "/help" => {
+            Ok(line) if line.trim_start() == "/help" => {
                 theme::note(&format!(
                     "/help  /reset  /compact  /review  /task <name>  /exit\nCtrl-E edits the line in {}.\nhistory: {}\nmodel: {}  version: {}  tool limits: {} per call, {} rounds per turn",
                     editor::editor_command().map_or_else(
@@ -507,8 +507,8 @@ async fn repl(
             }
             // `/task` is a command, not a prefix: `/taskfoo` is an unknown
             // command, never a call for the task `foo`.
-            Ok(line) if line.trim() == "/task" || line.trim().starts_with("/task ") => {
-                let name = line.trim()[5..].trim();
+            Ok(line) if line.trim_start() == "/task" || line.trim_start().starts_with("/task ") => {
+                let name = line.trim_start()[5..].trim();
                 if name.is_empty() {
                     theme::note(
                         &format!(
@@ -534,7 +534,7 @@ async fn repl(
             }
             // /review opens the last model reply in $EDITOR; the edited text
             // becomes the prompt line, as Ctrl-E does: Enter still runs it.
-            Ok(line) if line.trim() == "/review" => {
+            Ok(line) if line.trim_start() == "/review" => {
                 let reply = messages.iter().rev().find_map(|message| {
                     let is_reply = message["role"] == "assistant"
                         && message["tool_calls"].is_null()
@@ -545,6 +545,14 @@ async fn repl(
                     Some(text) => pending = edit_line(temp, text).await?,
                     None => theme::note(&"no model reply yet".dimmed().to_string()),
                 }
+            }
+            // An unknown subcommand only prints a note: no inference is spent.
+            Ok(line) if line.trim_start().starts_with('/') => {
+                theme::note(
+                    &format!("unknown command: {}", line.trim_start())
+                        .dimmed()
+                        .to_string(),
+                );
             }
             Ok(line) => {
                 editor.add_history_entry(line.as_str())?;

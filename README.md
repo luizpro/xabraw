@@ -69,27 +69,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.17`:
+`ghcr.io/luizpro/xabraw:0.0.18`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.17
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.18
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.17
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.18
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.17
+  ghcr.io/luizpro/xabraw:0.0.18
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.17
+  ghcr.io/luizpro/xabraw:0.0.18
 ```
 
 ## Usage
@@ -114,7 +114,9 @@ summary of the middle of the conversation and keeps the system prompt),
 `/task <name>` (sends the saved prompt `<config>/tasks/<name>.txt` to the
 conversation immediately; Tab completes the task names), `/review` (opens the
 last model reply in `$EDITOR`; the edited text becomes the prompt line) and
-`/exit`.
+`/exit`. A `/` counts as a subcommand only as the first non-blank character of
+the line; a line with `/` anywhere else is a prompt. An unknown subcommand only
+prints an error, with no inference.
 A task file is read on every call and rendered, so a task may use the same
 `{{vars}}` as the bundled prompts.
 `Ctrl-E` sends the current line to `$EDITOR` in a temp file and re-loads the

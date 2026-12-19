@@ -195,7 +195,8 @@ inference. Tool output arrives unlabeled (the `$`
 only marks the command, never what it printed), followed by a note with the
 friendly elapsed time, the exit status and the round counter
 (`(2s, exit 0, 1/3)`). Before each request, a note carries the current context
-size in human-readable units.
+size, the elapsed time and the completion rate in raw tokens per second
+(`(9.57 kB, 312ms, 115 tok/s)`).
 
 ## FAQ
 

@@ -58,7 +58,7 @@ all.
 
 From crates.io, with a Rust toolchain:
 
-```
+```bash
 cargo install xabraw
 ```
 
@@ -66,24 +66,22 @@ Or the AppImage, with no toolchain. It needs glibc 2.39 or newer and nothing
 else: the only dependencies are libc, libm and libgcc_s from the host, and
 the TLS roots are compiled in, so no CA bundle is read.
 
-```
-curl -L -o xabraw.AppImage \
-  https://github.com/luizpro/xabraw/releases/download/v0.0.21/\
-  xabraw-0.0.21-x86_64.AppImage
-chmod +x xabraw.AppImage
-./xabraw.AppImage
+Or through the install script, which puts it on `~/.local/bin`:
+
+```bash
+curl -L https://raw.githubusercontent.com/luizpro/xabraw/main/install.sh | sh
 ```
 
-To put it on `PATH`:
+Audit the script before running it: [install.sh](install.sh) in this
+repository is the same file the URL serves.
 
-```
-mkdir -p ~/.local/bin
-mv xabraw.AppImage ~/.local/bin/xabraw
+```bash
+curl -L https://raw.githubusercontent.com/luizpro/xabraw/main/install.sh
 ```
 
 ## Build
 
-```
+```bash
 cargo build --release
 cargo install --path .
 ```
@@ -91,32 +89,32 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.21`:
+`ghcr.io/luizpro/xabraw:0.0.22`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.21
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.22
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.21
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.22
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.21
+  ghcr.io/luizpro/xabraw:0.0.22
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.21
+  ghcr.io/luizpro/xabraw:0.0.22
 ```
 
 ## Usage
 
-```
+```bash
 xabraw                      # REPL
 xabraw run "prompt"         # one turn, then exit
 xabraw config               # resolved configuration, as JSON

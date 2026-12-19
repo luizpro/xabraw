@@ -221,9 +221,9 @@ all on screen.
 
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor 
-keys), `colored`
-(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff` (tool
-elapsed time) and `humansize` (context size note).
+ keys), `colored`
+(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff`
+(elapsed time) and `humansize` (context size and completion rate notes).
 
 
 ## Prompts

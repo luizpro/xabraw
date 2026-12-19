@@ -9,7 +9,7 @@ use rustyline::{Context, Helper, Highlighter, Validator};
 
 /// REPL subcommands, the ones the editor completes with Tab. Keep in step
 /// with the `/...` arms of the REPL loop in `main.rs`.
-pub const COMMANDS: [&str; 5] = ["/exit", "/reset", "/compact", "/help", "/task"];
+pub const COMMANDS: [&str; 6] = ["/exit", "/reset", "/compact", "/help", "/task", "//"];
 
 /// Candidates for the word after `/task `: the task names, read from the
 /// tasks dir on every Tab, never cached.
@@ -162,7 +162,8 @@ mod tests {
                     "/reset".to_string(),
                     "/compact".to_string(),
                     "/help".to_string(),
-                    "/task".to_string()
+                    "/task".to_string(),
+                    "//".to_string()
                 ]
             )
         );

@@ -9,7 +9,8 @@ Every claim below is one the code has to keep.
   read or write tools on purpose.
 - `shell` runs `sh -c <command>` and returns stdout, stderr, and exit status.
 - Commands are killed after `--tool-timeout` (120s by default). On timeout,
-  the call returns `error: shell killed after <n>s (timeout)` with status 124.
+  the call returns `error: shell killed after <n>s (timeout)` with status 124,
+  preceded by whatever the command already printed, so partial output is kept.
 - The kill takes the whole tree the command spawned — descendants included,
   `setsid()` ones too — and never the agent's own processes.
 - Ctrl-C interrupts a running tool call: the child tree is killed and the turn

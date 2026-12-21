@@ -126,10 +126,25 @@ exit $_status"
         sweep_tree(pid);
     }
     let (text, code) = match outcome {
-        Err(_) => (
-            format!("error: shell killed after {}s (timeout)", timeout.as_secs()),
-            124,
-        ),
+        Err(_) => {
+            // The timeout killed the call, but whatever the command already
+            // printed is kept: it is the debugging signal exactly when a call
+            // times out. The error line goes last, after the output.
+            let keep = max_bytes / 2;
+            let out = clipped(String::from_utf8_lossy(&out_buf).into_owned(), keep);
+            let err = clipped(String::from_utf8_lossy(&err_buf).into_owned(), keep);
+            let body = match (out.is_empty(), err.is_empty()) {
+                (true, _) => err,
+                (_, true) => out,
+                _ => format!("{out}\n{err}"),
+            };
+            let text = format!(
+                "{}error: shell killed after {}s (timeout)",
+                if body.is_empty() { String::new() } else { format!("{body}\n") },
+                timeout.as_secs()
+            );
+            (text, 124)
+        }
         Ok(Err(err)) => (format!("error: shell: {err}"), 1),
         Ok(Ok(status)) => {
             // Each stream is clipped on half the budget: one busy stream can

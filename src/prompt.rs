@@ -35,13 +35,18 @@ fn current_dir() -> PathBuf {
 }
 
 /// The path shown in the prompt: `~/…` under the home directory, else absolute.
+///
+/// The home prefix is stripped on component boundaries, not as a plain string:
+/// a sibling directory whose name starts with the home name (`/home/user2`
+/// next to `HOME=/home/user`) is not under `~`, so it keeps its full path.
 pub fn short_path(cwd: &Path) -> String {
     let display = cwd.display().to_string();
     let home = dirs::home_dir().filter(|dir| dir.is_absolute());
     match home {
-        Some(home) => match display.strip_prefix(&home.display().to_string()) {
-            Some(rest) => format!("~{}", rest),
-            None => display,
+        Some(home) => match cwd.strip_prefix(&home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => display,
         },
         None => display,
     }

@@ -140,6 +140,23 @@ fn temp_dir_default() -> String {
 fn temp_dir(cli: &Cli) -> PathBuf {
     PathBuf::from(&cli.temp_dir).join(log::session_name(&cli.user))
 }
+/// Every file under `dir`, at any depth: the temp files of a session are not
+/// all at its top level, so cleanup walks the whole subtree.
+fn files_below(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    Ok(files)
+}
 fn xabraw_path(sub: &str, over: &Option<PathBuf>) -> Result<PathBuf> {
     over.clone()
         .or_else(|| {
@@ -812,14 +829,12 @@ async fn run() -> Result<()> {
         }
         Some(Command::Cleanup { all }) => {
             let mut removed = 0usize;
-            if temp.is_dir() {
-                for entry in std::fs::read_dir(&temp)? {
-                    let path = entry?.path();
-                    if path.is_file() {
-                        std::fs::remove_file(&path)?;
-                        removed += 1;
-                    }
-                }
+            // Every depth counts: a temp file in a nested subdir is still a
+            // temp file of the session, and leaving it behind would make the
+            // count and the removal disagree with what was claimed.
+            for path in files_below(&temp)? {
+                std::fs::remove_file(&path)?;
+                removed += 1;
             }
             println!("removed {} temp file(s) from {}", removed, temp.display());
             if all {
@@ -829,12 +844,9 @@ async fn run() -> Result<()> {
                     for entry in std::fs::read_dir(&root)? {
                         let path = entry?.path();
                         if path.is_dir() && path != temp {
-                            for entry in std::fs::read_dir(&path)? {
-                                let path = entry?.path();
-                                if path.is_file() {
-                                    std::fs::remove_file(&path)?;
-                                    more += 1;
-                                }
+                            for path in files_below(&path)? {
+                                std::fs::remove_file(&path)?;
+                                more += 1;
                             }
                         }
                     }
@@ -910,4 +922,25 @@ fn _premises() {
     fn subcommand<T: clap::Subcommand>() {}
     parser::<Cli>();
     subcommand::<Command>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::files_below;
+    use std::path::Path;
+
+    #[test]
+    fn it_lists_files_at_every_depth() {
+        let root = std::env::temp_dir().join("xabraw_files_below_test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested/deeper")).expect("mkdir");
+        std::fs::write(root.join("top.txt"), "x").expect("write");
+        std::fs::write(root.join("nested/b.txt"), "x").expect("write");
+        std::fs::write(root.join("nested/deeper/c.txt"), "x").expect("write");
+        let mut found = files_below(&root).expect("walk");
+        found.sort();
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|p| p.is_file()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

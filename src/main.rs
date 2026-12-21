@@ -561,7 +561,14 @@ async fn repl(
                             theme::close();
                             messages.push(json!({ "role": "user", "content": text }));
                             log::write(&format!("{}: {text}\n", username));
-                            turn(ep, &mut messages, cfg).await?;
+                            // A failed turn does not end the session, as in the
+                            // regular prompt arm: the history is saved and the
+                            // error reported, so the lines typed before it are
+                            // never lost.
+                            if let Err(err) = turn(ep, &mut messages, cfg).await {
+                                editor.save_history(history).ok();
+                                theme::note(&format!("{err}").red().to_string());
+                            }
                         }
                         None => {
                             theme::note(&format!("no such task: {name}").red().to_string());

@@ -492,7 +492,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
                     elapsed.as_millis().try_into().unwrap_or(i64::MAX)
                 )),
                 exit,
-                rounds - left + 1,
+                rounds - left,
                 rounds,
             ));
             messages.push(json!({

@@ -789,10 +789,19 @@ async fn run() -> Result<()> {
                 Duration::from_secs(cli.tool_timeout.max(1)),
             )
             .await;
-            match result {
-                tools::ShellResult::Completed(output, _) => println!("{}", output),
-                tools::ShellResult::Interrupted => println!("[interrupted]"),
-            }
+            let code = match result {
+                tools::ShellResult::Completed(output, code) => {
+                    println!("{}", output);
+                    code
+                }
+                tools::ShellResult::Interrupted => {
+                    println!("[interrupted]");
+                    130
+                }
+            };
+            // The command's exit status is the subcommand's own: a script
+            // wrapping `xabraw tool` can detect the failure.
+            std::process::exit(code);
         }
         Some(Command::Cleanup { all }) => {
             let mut removed = 0usize;

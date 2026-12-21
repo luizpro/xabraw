@@ -173,7 +173,12 @@ pub fn task_names() -> Vec<String> {
 
 /// The content of the task named `name`, read from disk on every call and
 /// rendered like the bundled templates: a task may use the same `{{vars}}`.
+/// The name is one path component: a name with a separator or a `..` would
+/// read a file outside the tasks dir, so it is refused.
 pub fn task_text(name: &str, temp_dir: &Path, vars: &Vars) -> Option<String> {
+    if name.is_empty() || name.contains(['/', '\\']) || name == ".." {
+        return None;
+    }
     std::fs::read_to_string(tasks_dir()?.join(format!("{name}.txt")))
         .ok()
         .map(|text| render(&text, temp_dir, vars))

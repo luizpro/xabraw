@@ -16,7 +16,8 @@ Every claim below is one the code has to keep.
 - Ctrl-C interrupts a running tool call: the child tree is killed and the turn
   ends with a `[tool call interrupted by user]` note and tool message.
 - Tool output is clipped at `--max-tool-bytes` (16384 by default; `0` keeps it
-  whole). Each stream (stdout, stderr) gets half the budget.
+  whole). Each stream (stdout, stderr) gets half the budget. The result never
+  exceeds the budget: the truncation note is part of it.
 - Control chars are stripped from terminal output (LF kept, TAB dropped), but
   the model sees the raw output in the tool message.
 - Malformed JSON arguments come back to the model as an error naming the tool

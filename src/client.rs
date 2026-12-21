@@ -113,7 +113,7 @@ impl Endpoint {
     /// The completion, retried while the endpoint is unavailable.
     ///
     /// A request that cannot be sent, that the endpoint refuses with a status
-    /// worth retrying (408, 409, 425, 429, 5xx) or whose stream is cut before
+    /// worth retrying (408, 425, 429, 5xx) or whose stream is cut before
     /// `[DONE]` is retried up to `retry.attempts` times, waiting
     /// `retry.backoff`, then double, between attempts -- so an endpoint that
     /// is down for a long time is polled until it comes back. A refusal that
@@ -221,7 +221,6 @@ impl std::error::Error for Failure {}
 /// request was fine, the endpoint was not ready.
 fn retryable(status: StatusCode) -> bool {
     status == StatusCode::REQUEST_TIMEOUT
-        || status == StatusCode::CONFLICT
         || status == StatusCode::TOO_EARLY
         || status == StatusCode::TOO_MANY_REQUESTS
         || status.is_server_error()

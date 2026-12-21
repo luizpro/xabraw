@@ -837,6 +837,15 @@ async fn run() -> Result<()> {
         }
         // An empty `run` is a mistake, not an invitation to a REPL: it never
         // asks, so the fall-through below would open a session nobody asked for.
+        Some(Command::Run { prompt }) if !prompt.is_empty() => {
+            let text = prompt.join(" ");
+
+            let mut messages = vec![
+                json!({ "role": "system", "content": system_prompt(&cli.system, &temp, &vars)? }),
+                json!({ "role": "user", "content": text }),
+            ];
+            turn(&ep, &mut messages, &cfg).await?;
+        }
         Some(Command::Run { .. }) => return Err("usage: xabraw run <prompt>".into()),
         Some(Command::Chat { prompt }) if !prompt.is_empty() => {
             let text = prompt.join(" ");

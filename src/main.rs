@@ -423,7 +423,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
                 break;
             }
         }
-        for call in &calls {
+        for (index, call) in calls.iter().enumerate() {
             theme::close();
             // The `$` belongs to the input: only the command line carries it.
             // Printed before the call runs, so a slow command does not make
@@ -456,6 +456,17 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
                     "name": call.name,
                     "content": "[tool call interrupted by user]",
                 }));
+                // Every remaining call of this round still needs its tool
+                // message: an assistant tool_calls without a matching tool
+                // result is rejected by strict endpoints.
+                for rest in &calls[index + 1..] {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": rest.id,
+                        "name": rest.name,
+                        "content": "[tool call interrupted by user]",
+                    }));
+                }
                 break;
             }
             theme::note(&format!(

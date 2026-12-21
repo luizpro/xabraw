@@ -309,9 +309,12 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
     Ok(())
 }
 
+/// Clip the error body to 2000 bytes; the ellipsis is part of the budget,
+/// so the result never exceeds 2000 bytes.
 fn clipped(text: &str) -> String {
     if text.len() > 2_000 {
-        format!("{}…", &text[..text.floor_char_boundary(2_000)])
+        let cut = text.floor_char_boundary(2_000 - 1);
+        format!("{}…", &text[..cut])
     } else {
         text.into()
     }

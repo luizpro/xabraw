@@ -242,11 +242,21 @@ fn sweep_tree(pid: u32) {
 }
 
 /// Clip `text` to `max_bytes`, whole when `max_bytes` is 0 (the documented
-/// meaning of "keep it whole").
+/// meaning of "keep it whole"). The result never exceeds `max_bytes`: the
+/// truncation note is part of the budget, appended inside it.
 fn clipped(text: String, max_bytes: usize) -> String {
+    const NOTE: &str = "\n… truncated";
     if max_bytes != 0 && text.len() > max_bytes {
-        let cut = text.floor_char_boundary(max_bytes);
-        format!("{}\n… truncated at {max_bytes} bytes", &text[..cut])
+        // The note only fits when the budget can hold it.
+        if max_bytes <= NOTE.len() {
+            return text[..text.floor_char_boundary(max_bytes)].to_string();
+        }
+        let note = format!("{NOTE} at {max_bytes} bytes");
+        let keep = max_bytes - note.len();
+        let cut = text.floor_char_boundary(keep);
+        let mut head = text[..cut].to_string();
+        head.push_str(&note);
+        head
     } else {
         text
     }

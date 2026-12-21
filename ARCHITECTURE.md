@@ -161,7 +161,7 @@ generation stops, `interrupted` is set and the partial reply is returned, so the
 caller can push what was already produced.
 
 `Failure` is a failed attempt plus whether asking again would help: send
-failures, retryable statuses (408, 409, 425, 429, 5xx) and streams cut before
+failures, retryable statuses (408, 425, 429, 5xx) and streams cut before
 `[DONE]` are worth retrying; 401, 403, 404, 400 end the turn at once.
 `retryable()` classifies the status, `human_wait()` formats the wait and
 `clipped()` shortens long text for display.
@@ -288,7 +288,7 @@ entries are never offered as completions; search stays on rustyline's Ctrl-R.
   and the turn ends gracefully.
 - Session logs are best effort: a failure to write never interrupts the
   conversation.
-- Retries only what an endpoint owes an answer to: send failures, 408, 409,
+- Retries only what an endpoint owes an answer to: send failures, 408,
   425, 429, 5xx and streams cut before `[DONE]`. A refusal that is the
   request's own fault (401, 403, 404, 400) ends the turn at once.
 - The prompt states the model, the version and the tool limits it was built

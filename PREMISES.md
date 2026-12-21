@@ -43,7 +43,7 @@ Every claim below is one the code has to keep.
 - Before each request, a note carries the current context size in
   human-readable units.
 - A request that cannot be sent, is refused with a retryable status (408,
-  409, 425, 429, 5xx) or whose stream is cut before `[DONE]` is retried up
+  425, 429, 5xx) or whose stream is cut before `[DONE]` is retried up
   to `--request-attempts` times (0 by default: no retry), waiting
   `--request-backoff` seconds (5 by default), doubled on each next attempt;
   one attempt lasts at most `--request-timeout` seconds (300 by default).

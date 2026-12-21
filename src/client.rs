@@ -283,17 +283,41 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
                 // Providers differ wildly here. `index` is often absent, and
                 // assuming 0 collapses every parallel call into one slot;
                 // `id` and `name` are sometimes resent whole in every delta,
-                // so appending them yields "shellshellshell". Position is the
-                // only signal every provider agrees on: a delta carrying an
-                // `id` opens a new call, and only arguments are appended.
+                // so appending them yields "shellshellshell". The slot is
+                // found by `index` when the delta carries one, else by `id`:
+                // a delta whose id matches a known call appends to it, a
+                // delta with an unseen id opens a new call, and a delta
+                // without either (argument fragments) appends to the last
+                // call opened.
+                let index = tc.get("index").and_then(Value::as_u64);
                 let id = tc.get("id").and_then(Value::as_str);
                 let name = tc.pointer("/function/name").and_then(Value::as_str);
                 let args = tc.pointer("/function/arguments").and_then(Value::as_str);
-                let same = id.is_none() || id == reply.calls.last().map(|call| call.id.as_str());
-                if !same || reply.calls.is_empty() {
+                // An id always wins: when ids are present the stream is
+                // keyed by id, and an index delta would otherwise open a
+                // second slot for the same call. Without an id, the index
+                // (when present) picks the slot; without either, the delta
+                // appends to the last call opened.
+                let slot = if let Some(id) = id {
+                    match reply.calls.iter().position(|call| call.id == id) {
+                        Some(position) => position,
+                        None => {
+                            reply.calls.push(Call::default());
+                            reply.calls.len() - 1
+                        }
+                    }
+                } else if let Some(index) = index {
+                    while reply.calls.len() <= index as usize {
+                        reply.calls.push(Call::default());
+                    }
+                    index as usize
+                } else if reply.calls.is_empty() {
                     reply.calls.push(Call::default());
-                }
-                let slot = reply.calls.last_mut().expect("pushed above");
+                    0
+                } else {
+                    reply.calls.len() - 1
+                };
+                let slot = reply.calls.get_mut(slot).expect("slot resolved above");
                 if let Some(id) = id {
                     slot.id = id.to_string();
                 }

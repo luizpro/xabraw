@@ -11,7 +11,7 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ![xabraw answering a question](hello.gif)
 
-![xabraw editing a prompt with Ctrl-E](editor.gif)
+![xabraw editing the line with Ctrl-E and /review](editor.gif)
 
 ![xabraw listing its own commands and running a shell line](commands.gif)
 
@@ -22,6 +22,8 @@ stream the answer, run the tools, feed the results back, repeat.
 ![xabraw interrupting a call, timing out and clipping](limits.gif)
 
 ![xabraw subcommands: config, prompt, tool, run, chat, cleanup](cli.gif)
+
+Every clip is 80x24; the `.cast` next to a GIF is the asciicast it came from.
 
 ## Motivation and philosophy
 

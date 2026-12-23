@@ -9,79 +9,44 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ## Demo
 
-Seven clips, all recorded the same way: asciinema inside a tmux pane at
-80x24, xabraw against a local model, every GIF rendered from the `.cast`
-that sits next to it in [`demo/`](demo). Each cast opens with the plan
-typed at the prompt and erased with Ctrl-U before the action runs, so you
-read what is about to happen before it happens.
+Seven clips, all recorded at 80x24; every `.cast` in [`demo/`](demo) is the
+asciicast its GIF was rendered from. Each clip opens with the plan typed at
+the prompt and erased before the action runs.
 
 ![xabraw answering a question](demo/hello.gif)
 
-Two turns. The first asks what the harness does and is answered from the
-session alone, no tool at all. The second asks for `uname -a`, and you see
-the three things that make up a turn: the note above the request carrying
-the context size, the elapsed time and the token rate; the `$ uname -a`
-line, printed the moment the call arrives, before the command runs; and the
-note under the output carrying the elapsed time, the exit status and the
-round counter. The `think` voice in between is the model's own reasoning.
+Two turns: one answered from the session, the second through the shell tool,
+with the note before the request and the note after the command.
 
 ![xabraw editing the line with Ctrl-E and /review](demo/editor.gif)
 
-Ctrl-E is the point of the tool. A short line is typed, then Ctrl-E hands it
-to hx in a temp file: inside, the request is written out over six lines, the
-draft is deleted again, and only the single line that survives comes back to
-the prompt — a prompt the rustyline never sees broken over two lines.
-`/review` does the same to the last reply instead of the line you typed. The
-last segment relaunches under `env -u EDITOR`, where Ctrl-E can only report
-`no editor: cannot edit the line` and leave the line where it was.
+Ctrl-E sends the line to hx and reloads what comes back; `/review` does the
+same to the last reply; and with no editor set, Ctrl-E keeps the line.
 
 ![xabraw listing its own commands and running a shell line](demo/commands.gif)
 
-Every line the REPL answers itself, with no inference and no cost. `/help`
-prints the commands, the editor, the history file and the limits; Tab
-completes the commands; `// uname -a` and `// git status` run as shell lines;
-a bare `//` reports its own usage; the up arrow brings a line back from the
-history. Then the trap: `how many lines has prompts/system_prompt.txt?`
-carries a `/` in the middle of the sentence and is a prompt, not a command —
-only a line whose first non-blank characters are `/` is. It ends with an
-unknown command, `/reset` and `/compact`.
+`/help`, Tab completion, `// <command>` as a shell line, a `/` inside a
+prompt, an unknown command, `/reset` and `/compact`.
 
 ![xabraw completing and running a saved task](demo/tasks.gif)
 
-The agent records a task on itself with a heredoc, `// ls` shows the tasks
-directory, Tab completes `/task k` into `kernel` and Enter sends it — a task
-is a plain file under `<config>/tasks/`, read on every call. Then the two
-ways a task goes wrong: a name that does not exist, and `/task` with no name,
-which prints the usage and every available task.
+The agent records a task, Tab completes `/task k` into `kernel` and runs it,
+and a name that does not exist errors.
 
 ![xabraw answering from the git history and the source](demo/rounds.gif)
 
-One question, no guidance: what fixed the off-by-one in the round counter.
-The agent digs on its own — the git log, the commit, the commit message, then
-the line in the source — four tool rounds inside a single turn, each one
-carrying its own counter in the note, and closes with the commit and the line
-that changed.
+One question dug out of the git history and the source, four tool rounds in
+a single turn.
 
 ![xabraw interrupting a call, timing out and clipping](demo/limits.gif)
 
-The four walls, launched with `--max-tool-bytes 2048 --tool-timeout 5
---max-tool-rounds 2`. `run sleep 300` and then Ctrl-C: the tree dies, the
-turn ends with `[tool call interrupted by user]`. `run sleep 30` dies at 5s
-with `shell killed after 5s (timeout)` and status 124. `printf` with a TAB
-and a bell shows that the terminal drops the control characters while the
-model still sees the raw bytes. `seq 1 700` comes back clipped at 2048 bytes
-with `… truncated`. And the last prompt asks for more rounds than the cap
-allows.
+Ctrl-C on a running call, a 5s timeout, control chars dropped from the
+output, a 2048-byte clip and the round cap.
 
 ![xabraw subcommands: config, prompt, tool, run, chat, cleanup](demo/cli.gif)
 
-Everything that does not need a REPL: `config` prints the resolved
-configuration as JSON, `prompt` prints the bundled system prompt with its
-`{{vars}}` intact, `tool shell` runs a single tool from the command line —
-and the second call passes broken JSON and gets an error naming the tool
-instead of an empty object. `run` is one turn and exits, `chat` is a single
-turn too, the session log under `~/.xabraw_sessions` is the conversation as
-you saw it, and `cleanup` removes the session's temp files.
+`config`, `prompt`, `tool` with a malformed-JSON error, `run`, `chat`, the
+session log and `cleanup`.
 
 ## Motivation and philosophy
 

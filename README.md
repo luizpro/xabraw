@@ -9,21 +9,55 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ## Demo
 
-![xabraw answering a question](hello.gif)
+Recorded at 80x24 in a tmux pane; every `.cast` in [`demo/`](demo) is the
+asciicast its GIF was rendered from.
 
-![xabraw editing the line with Ctrl-E and /review](editor.gif)
+![xabraw answering a question](demo/hello.gif)
 
-![xabraw listing its own commands and running a shell line](commands.gif)
+Two turns: one answered from the session, the second through the shell tool.
+The four voices, the note with the context size, the elapsed time and the
+token rate that comes before the request, and the note with the elapsed time,
+the exit status and the round counter that comes after the command.
 
-![xabraw completing and running a saved task](tasks.gif)
+![xabraw editing the line with Ctrl-E and /review](demo/editor.gif)
 
-![xabraw answering from the git history and the source](rounds.gif)
+Ctrl-E throws the line at the editor in a temp file: a draft written over
+several lines in hx is deleted down to the single line that goes back to the
+prompt. `/review` does the same with the last reply. The last segment runs
+under `env -u EDITOR` and shows Ctrl-E reporting that there is no editor and
+keeping the line.
 
-![xabraw interrupting a call, timing out and clipping](limits.gif)
+![xabraw listing its own commands and running a shell line](demo/commands.gif)
 
-![xabraw subcommands: config, prompt, tool, run, chat, cleanup](cli.gif)
+The REPL's own lines, one by one: `/help`, Tab completion of the commands,
+`// <command>` run as a shell line with no inference, a `/` inside a prompt
+that is not a command, an unknown command, `/reset` and `/compact`.
 
-Every clip is 80x24; the `.cast` next to a GIF is the asciicast it came from.
+![xabraw completing and running a saved task](demo/tasks.gif)
+
+The agent records a task of its own with a heredoc, `// ls` lists the tasks
+directory, Tab completes `/task k` into `kernel`, the task runs, and a name
+that does not exist errors.
+
+![xabraw answering from the git history and the source](demo/rounds.gif)
+
+One question that has to be dug out: the git history, the commit and the line
+in the source, four tool rounds inside a single turn, each with its own
+counter.
+
+![xabraw interrupting a call, timing out and clipping](demo/limits.gif)
+
+Ctrl-C kills a call that is running; `--tool-timeout 5` kills `sleep 30` at
+5s with status 124; TAB and bell are dropped from what is printed; `seq 1
+700` is clipped at 2048 bytes with `… truncated`; and `--max-tool-rounds 2`
+is the round cap in force.
+
+![xabraw subcommands: config, prompt, tool, run, chat, cleanup](demo/cli.gif)
+
+Everything outside the REPL: the resolved configuration, the bundled prompt,
+one tool call from the command line with the malformed-JSON error beside it,
+a single turn with `run`, another with `chat`, the session log under
+`~/.xabraw_sessions` and `cleanup`.
 
 ## Motivation and philosophy
 

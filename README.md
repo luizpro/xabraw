@@ -19,6 +19,10 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ![xabraw answering from the git history and the source](rounds.gif)
 
+![xabraw interrupting a call, timing out and clipping](limits.gif)
+
+![xabraw subcommands: config, prompt, tool, run, chat, cleanup](cli.gif)
+
 ## Motivation and philosophy
 
 A harness is power, in the political sense of the word. Whoever sits behind

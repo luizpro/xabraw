@@ -9,55 +9,79 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ## Demo
 
-Recorded at 80x24 in a tmux pane; every `.cast` in [`demo/`](demo) is the
-asciicast its GIF was rendered from.
+Seven clips, all recorded the same way: asciinema inside a tmux pane at
+80x24, xabraw against a local model, every GIF rendered from the `.cast`
+that sits next to it in [`demo/`](demo). Each cast opens with the plan
+typed at the prompt and erased with Ctrl-U before the action runs, so you
+read what is about to happen before it happens.
 
 ![xabraw answering a question](demo/hello.gif)
 
-Two turns: one answered from the session, the second through the shell tool.
-The four voices, the note with the context size, the elapsed time and the
-token rate that comes before the request, and the note with the elapsed time,
-the exit status and the round counter that comes after the command.
+Two turns. The first asks what the harness does and is answered from the
+session alone, no tool at all. The second asks for `uname -a`, and you see
+the three things that make up a turn: the note above the request carrying
+the context size, the elapsed time and the token rate; the `$ uname -a`
+line, printed the moment the call arrives, before the command runs; and the
+note under the output carrying the elapsed time, the exit status and the
+round counter. The `think` voice in between is the model's own reasoning.
 
 ![xabraw editing the line with Ctrl-E and /review](demo/editor.gif)
 
-Ctrl-E throws the line at the editor in a temp file: a draft written over
-several lines in hx is deleted down to the single line that goes back to the
-prompt. `/review` does the same with the last reply. The last segment runs
-under `env -u EDITOR` and shows Ctrl-E reporting that there is no editor and
-keeping the line.
+Ctrl-E is the point of the tool. A short line is typed, then Ctrl-E hands it
+to hx in a temp file: inside, the request is written out over six lines, the
+draft is deleted again, and only the single line that survives comes back to
+the prompt — a prompt the rustyline never sees broken over two lines.
+`/review` does the same to the last reply instead of the line you typed. The
+last segment relaunches under `env -u EDITOR`, where Ctrl-E can only report
+`no editor: cannot edit the line` and leave the line where it was.
 
 ![xabraw listing its own commands and running a shell line](demo/commands.gif)
 
-The REPL's own lines, one by one: `/help`, Tab completion of the commands,
-`// <command>` run as a shell line with no inference, a `/` inside a prompt
-that is not a command, an unknown command, `/reset` and `/compact`.
+Every line the REPL answers itself, with no inference and no cost. `/help`
+prints the commands, the editor, the history file and the limits; Tab
+completes the commands; `// uname -a` and `// git status` run as shell lines;
+a bare `//` reports its own usage; the up arrow brings a line back from the
+history. Then the trap: `how many lines has prompts/system_prompt.txt?`
+carries a `/` in the middle of the sentence and is a prompt, not a command —
+only a line whose first non-blank characters are `/` is. It ends with an
+unknown command, `/reset` and `/compact`.
 
 ![xabraw completing and running a saved task](demo/tasks.gif)
 
-The agent records a task of its own with a heredoc, `// ls` lists the tasks
-directory, Tab completes `/task k` into `kernel`, the task runs, and a name
-that does not exist errors.
+The agent records a task on itself with a heredoc, `// ls` shows the tasks
+directory, Tab completes `/task k` into `kernel` and Enter sends it — a task
+is a plain file under `<config>/tasks/`, read on every call. Then the two
+ways a task goes wrong: a name that does not exist, and `/task` with no name,
+which prints the usage and every available task.
 
 ![xabraw answering from the git history and the source](demo/rounds.gif)
 
-One question that has to be dug out: the git history, the commit and the line
-in the source, four tool rounds inside a single turn, each with its own
-counter.
+One question, no guidance: what fixed the off-by-one in the round counter.
+The agent digs on its own — the git log, the commit, the commit message, then
+the line in the source — four tool rounds inside a single turn, each one
+carrying its own counter in the note, and closes with the commit and the line
+that changed.
 
 ![xabraw interrupting a call, timing out and clipping](demo/limits.gif)
 
-Ctrl-C kills a call that is running; `--tool-timeout 5` kills `sleep 30` at
-5s with status 124; TAB and bell are dropped from what is printed; `seq 1
-700` is clipped at 2048 bytes with `… truncated`; and `--max-tool-rounds 2`
-is the round cap in force.
+The four walls, launched with `--max-tool-bytes 2048 --tool-timeout 5
+--max-tool-rounds 2`. `run sleep 300` and then Ctrl-C: the tree dies, the
+turn ends with `[tool call interrupted by user]`. `run sleep 30` dies at 5s
+with `shell killed after 5s (timeout)` and status 124. `printf` with a TAB
+and a bell shows that the terminal drops the control characters while the
+model still sees the raw bytes. `seq 1 700` comes back clipped at 2048 bytes
+with `… truncated`. And the last prompt asks for more rounds than the cap
+allows.
 
 ![xabraw subcommands: config, prompt, tool, run, chat, cleanup](demo/cli.gif)
 
-Everything outside the REPL: the resolved configuration, the bundled prompt,
-one tool call from the command line with the malformed-JSON error beside it,
-a single turn with `run`, another with `chat`, the session log under
-`~/.xabraw_sessions` and `cleanup`.
+Everything that does not need a REPL: `config` prints the resolved
+configuration as JSON, `prompt` prints the bundled system prompt with its
+`{{vars}}` intact, `tool shell` runs a single tool from the command line —
+and the second call passes broken JSON and gets an error naming the tool
+instead of an empty object. `run` is one turn and exits, `chat` is a single
+turn too, the session log under `~/.xabraw_sessions` is the conversation as
+you saw it, and `cleanup` removes the session's temp files.
 
 ## Motivation and philosophy
 

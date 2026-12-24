@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use colored::{Color, Colorize};
 
@@ -35,33 +34,12 @@ pub fn line(user: &str, color: Color) -> String {
 
 /// The state of the repository, one word, the most serious first. `git status`
 /// is the only source that knows the index without a parser, so the two states
-/// that live in it come from there; the answer is cached on the two mtimes that
-/// decide it, `.git/HEAD` and `.git/index`, so a prompt costs no fork until
-/// something in the repository moves.
-fn status() -> &'static str {
-    static CACHE: Mutex<(Option<SystemTime>, Option<SystemTime>, &'static str)> =
-        Mutex::new((None, None, ""));
-    let head = mtime(".git/HEAD");
-    let index = mtime(".git/index");
-    let mut cache = CACHE.lock().unwrap_or_else(|err| err.into_inner());
-    if cache.0 == head && cache.1 == index {
-        return cache.2;
-    }
-    let leaked: &'static str = match git_status() {
-        // The prompt is rebuilt every turn and lives for the whole session: one
-        // allocation per real change of state, never per prompt.
-        state if state.is_empty() => "clean",
-        state => Box::leak(state.into_boxed_str()),
-    };
-    *cache = (head, index, leaked);
-    leaked
-}
-
-/// The mtime of a path, `None` when it cannot be read.
-fn mtime(path: &str) -> Option<SystemTime> {
-    std::fs::metadata(current_dir().join(path))
-        .ok()
-        .and_then(|meta| meta.modified().ok())
+/// that live in it come from there. Nothing caches it: the working tree moves
+/// without touching `.git/HEAD` nor `.git/index`, so those two mtimes miss every
+/// edit and every untracked file. The prompt is built once per turn, so it pays
+/// the two forks with it.
+fn status() -> String {
+    git_status()
 }
 
 /// The state of the repository, from `git status --porcelain -uall` and
@@ -128,7 +106,11 @@ fn ahead_behind() -> (u32, u32) {
     };
     let text = String::from_utf8_lossy(&out.stdout);
     let mut fields = text.split_whitespace().filter_map(|f| f.parse::<u32>().ok());
-    (fields.next().unwrap_or(0), fields.next().unwrap_or(0))
+    // `--left-right` counts the left side first, and the left side of
+    // `@{upstream}...HEAD` is the upstream: behind first, then ahead.
+    let behind = fields.next().unwrap_or(0);
+    let ahead = fields.next().unwrap_or(0);
+    (ahead, behind)
 }
 /// The working directory, or `.` when it cannot be read.
 fn current_dir() -> PathBuf {

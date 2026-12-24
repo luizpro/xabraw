@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use colored::{Color, Colorize};
-use std::time::Duration;
 
 pub const SYSTEM_TEMPLATE: &str = include_str!("../prompts/system_prompt.txt");
 pub const COMPACTION_TEMPLATE: &str = include_str!("../prompts/compaction_prompt.txt");
@@ -16,19 +18,118 @@ pub fn config_dir() -> Option<std::path::PathBuf> {
     )
 }
 
-/// `user path branch > ` for the REPL prompt: the user voice, the working
-/// directory relative to `~`, and the current git branch.
-/// Both parts are read again on every call, so a branch switch -- by the agent
+/// `user path branch:status > ` for the REPL prompt, one block in bold and the
+/// colour of the user voice.
+/// Every part is read again on every call, so a branch switch -- by the agent
 /// or by anyone else -- shows up on the next prompt.
 pub fn line(user: &str, color: Color) -> String {
-    format!(
-        "{} {} {} > ",
-        user.bold().color(color),
-        short_path(&current_dir()).dimmed(),
-        branch().dimmed()
-    )
+    let head = format!(
+        "{} {} {}:{}",
+        user,
+        short_path(&current_dir()),
+        branch(),
+        status()
+    );
+    format!("{} > ", head.bold().color(color))
 }
 
+/// The state of the repository, one word, the most serious first. `git status`
+/// is the only source that knows the index without a parser, so the two states
+/// that live in it come from there; the answer is cached on the two mtimes that
+/// decide it, `.git/HEAD` and `.git/index`, so a prompt costs no fork until
+/// something in the repository moves.
+fn status() -> &'static str {
+    static CACHE: Mutex<(Option<SystemTime>, Option<SystemTime>, &'static str)> =
+        Mutex::new((None, None, ""));
+    let head = mtime(".git/HEAD");
+    let index = mtime(".git/index");
+    let mut cache = CACHE.lock().unwrap_or_else(|err| err.into_inner());
+    if cache.0 == head && cache.1 == index {
+        return cache.2;
+    }
+    let leaked: &'static str = match git_status() {
+        // The prompt is rebuilt every turn and lives for the whole session: one
+        // allocation per real change of state, never per prompt.
+        state if state.is_empty() => "clean",
+        state => Box::leak(state.into_boxed_str()),
+    };
+    *cache = (head, index, leaked);
+    leaked
+}
+
+/// The mtime of a path, `None` when it cannot be read.
+fn mtime(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(current_dir().join(path))
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+}
+
+/// The state of the repository, from `git status --porcelain -uall` and
+/// `git rev-list --left-right --count`: conflict, staged, dirty, untracked,
+/// ahead, behind, none outside a repository, clean when nothing else matches.
+fn git_status() -> String {
+    let out = match Command::new("git")
+        .args(["status", "--porcelain", "-uall"])
+        .current_dir(current_dir())
+        .output()
+    {
+        Ok(out) if out.status.success() => out,
+        _ => return "none".to_string(),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut staged = false;
+    let mut dirty = false;
+    let mut untracked = false;
+    for line in text.lines() {
+        let (index, work) = line.split_at(1.min(line.len()));
+        if line.starts_with("??") {
+            untracked = true;
+            continue;
+        }
+        if index.contains('U') || work.contains('U') || matches!(index, "A" | "D" | "R" | "C") {
+            staged = true;
+        }
+        if work != " " && !work.is_empty() {
+            dirty = true;
+        }
+        if index != " " && !index.is_empty() {
+            staged = true;
+        }
+    }
+    let (ahead, behind) = ahead_behind();
+    if staged {
+        return "staged".to_string();
+    }
+    if dirty {
+        return "dirty".to_string();
+    }
+    if untracked {
+        return "untracked".to_string();
+    }
+    if ahead > 0 {
+        return format!("ahead {ahead}");
+    }
+    if behind > 0 {
+        return format!("behind {behind}");
+    }
+    "clean".to_string()
+}
+
+/// How many commits the head is ahead of and behind its upstream, `0 0` when
+/// there is no upstream to compare with.
+fn ahead_behind() -> (u32, u32) {
+    let out = match Command::new("git")
+        .args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
+        .current_dir(current_dir())
+        .output()
+    {
+        Ok(out) if out.status.success() => out,
+        _ => return (0, 0),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fields = text.split_whitespace().filter_map(|f| f.parse::<u32>().ok());
+    (fields.next().unwrap_or(0), fields.next().unwrap_or(0))
+}
 /// The working directory, or `.` when it cannot be read.
 fn current_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))

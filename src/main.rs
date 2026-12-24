@@ -340,23 +340,32 @@ struct TurnConfig<'a> {
 }
 
 /// Run one shell command from the REPL and print its output the way a tool
-/// call does: the `$` line first, then the output on its own bare line. No
-/// inference is spent.
-async fn shell(command: &str, cfg: &TurnConfig<'_>) {
+/// call does: the `$` line first, then the output on its own bare line, then
+/// the footer with the elapsed time and the round counter. No inference is
+/// spent; the round counter reads 1/1, the call is its own turn.
+async fn shell(command: &str, cfg: &TurnConfig<'_>) -> bool {
     let args = json!({ "command": command }).to_string();
     theme::close();
     theme::write(Voice::Shell, &tools::command(&args));
+    let start = Instant::now();
     match tools::exec("shell", &args, cfg.max_bytes, cfg.timeout).await {
         tools::ShellResult::Interrupted => {
-            theme::note(&"[shell call interrupted by user]".red().to_string());
+            theme::note_red("[shell call interrupted by user]");
+            false
         }
-        tools::ShellResult::Completed(output, _) => {
+        tools::ShellResult::Completed(output, exit) => {
             theme::newline(Voice::Shell);
-            let printable = output
-                .chars()
-                .filter(|c| !c.is_control() || *c == '\n')
-                .collect::<String>();
-            theme::unlabeled(Voice::Shell, &printable);
+            theme::unlabeled(Voice::Shell, &theme::printable(&output));
+            theme::tool_footer(
+                &format!(
+                    "{} 1/1",
+                    PRINTER.duration_to_string(&SignedDuration::from_millis(
+                        start.elapsed().as_millis().try_into().unwrap_or(i64::MAX)
+                    )),
+                ),
+                exit,
+            );
+            exit == 0
         }
     }
 }
@@ -379,6 +388,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         compact(ep, messages, max_chars, temp, vars, false).await;
         let client::Reply {
             content,
+            reasoning,
             calls,
             interrupted,
             truncated,
@@ -395,7 +405,14 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         let time = PRINTER.duration_to_string(&SignedDuration::from_millis(
             elapsed.as_millis().try_into().unwrap_or(i64::MAX),
         ));
-        theme::note(&format!("({ctx}, {time}{rate})"));
+        // The note is bold in the colour of the voice that just spoke: think
+        // when the reply reasoned, the answer otherwise.
+        let spoke = if reasoning.is_empty() {
+            Voice::Model
+        } else {
+            Voice::Think
+        };
+        theme::request_note(&format!("{ctx}, {time}{rate}"), spoke);
         theme::close();
         if truncated {
             theme::note(
@@ -456,17 +473,13 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            // Only printable chars ever reach the terminal, except LF: the
-            // newline a command prints is its text. Every other control char,
-            // TAB among them, is dropped. The model still sees the raw `output`
-            // in the tool message.
-            let printable = output
-                .chars()
-                .filter(|c| !c.is_control() || *c == '\n')
-                .collect::<String>();
-            theme::unlabeled(Voice::Shell, &printable);
+            // The output reaches the terminal as the command printed it: the
+            // colours it sent are kept, every other control char dropped, the
+            // LF a command prints among them as its own text. The model still
+            // sees the raw `output` in the tool message.
+            theme::unlabeled(Voice::Shell, &theme::printable(&output));
             if interrupted {
-                theme::note(&"[tool call interrupted by user]".red().to_string());
+                theme::note_red("[tool call interrupted by user]");
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": call.id,
@@ -486,15 +499,17 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
                 }
                 break;
             }
-            theme::note(&format!(
-                "({}, exit {}, {}/{})",
-                PRINTER.duration_to_string(&SignedDuration::from_millis(
-                    elapsed.as_millis().try_into().unwrap_or(i64::MAX)
-                )),
+            theme::tool_footer(
+                &format!(
+                    "{} {}/{}",
+                    PRINTER.duration_to_string(&SignedDuration::from_millis(
+                        elapsed.as_millis().try_into().unwrap_or(i64::MAX)
+                    )),
+                    rounds - left,
+                    rounds,
+                ),
                 exit,
-                rounds - left,
-                rounds,
-            ));
+            );
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -512,7 +527,6 @@ async fn repl(
     temp: &Path,
     cfg: &TurnConfig<'_>,
     username: &str,
-    color: colored::Color,
     system: &str,
 ) -> Result<()> {
     let mut editor = editor::line_editor()?;
@@ -522,7 +536,7 @@ async fn repl(
     loop {
         // Rebuilt each turn: the path and the branch are read again so a
         // branch switch is visible on the next prompt.
-        let prompt = prompt::line(username, color);
+        let prompt = prompt::line(username, theme::color(Voice::User));
         let line = match pending.take() {
             Some(line) => editor.readline_with_initial(&prompt, (&line, "")),
             None => editor.readline(&prompt),
@@ -718,7 +732,7 @@ async fn run() -> Result<()> {
         theme,
         theme::Labels {
             think: "think: ".into(),
-            model: format!("{}: ", cli.model),
+            model: "model: ".into(),
             shell: "$ ".into(),
         },
     ));
@@ -882,7 +896,6 @@ async fn run() -> Result<()> {
                 &temp,
                 &cfg,
                 &cli.user,
-                theme.user,
                 &system_prompt(&cli.system, &temp, &vars)?,
             )
             .await?

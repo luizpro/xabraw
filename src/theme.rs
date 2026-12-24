@@ -9,6 +9,7 @@ use colored::{Color, Colorize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice {
     /// What the user typed at the prompt.
+    User,
     /// The model's reasoning.
     Think,
     /// The model's answer.
@@ -20,7 +21,6 @@ pub enum Voice {
 /// Colours of the four voices, one per `--color-*` option.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
-    #[allow(dead_code)]
     pub user: Color,
     pub think: Color,
     pub model: Color,
@@ -30,6 +30,7 @@ pub struct Theme {
 impl Theme {
     pub fn color(self, voice: Voice) -> Color {
         match voice {
+            Voice::User => self.user,
             Voice::Think => self.think,
             Voice::Model => self.model,
             Voice::Shell => self.shell,
@@ -37,7 +38,8 @@ impl Theme {
     }
 }
 
-/// Labels (identifiers) printed in bold before the text of each voice.
+/// Labels (identifiers) printed in bold before the text of each voice. The
+/// user voice has none: the prompt is its own line, printed by the REPL.
 #[derive(Clone, Debug)]
 pub struct Labels {
     pub think: String,
@@ -48,6 +50,7 @@ pub struct Labels {
 impl Labels {
     fn label(&self, voice: Voice) -> String {
         match voice {
+            Voice::User => String::new(),
             Voice::Think => self.think.clone(),
             Voice::Model => self.model.clone(),
             Voice::Shell => self.shell.clone(),
@@ -103,8 +106,7 @@ impl Printer {
 
     /// Print `text` in `voice` without its label, on the line already open:
     /// for text that follows the labelled line of the same voice, like the
-    /// output of a tool under its `$ command` input. The label marks the
-    /// command that was run, never its output.
+    /// output of a tool under its `$ command` input.
     pub fn unlabeled(&self, voice: Voice, text: &str) {
         if text.is_empty() {
             return;
@@ -144,6 +146,11 @@ impl Printer {
         *self.open.borrow_mut() = Some(voice);
         let _ = std::io::stdout().flush();
     }
+
+    /// The colour of `voice`.
+    pub fn color(&self, voice: Voice) -> Color {
+        self.theme.color(voice)
+    }
 }
 
 thread_local! {
@@ -161,6 +168,17 @@ fn with(f: impl FnOnce(&Printer)) {
             f(printer);
         }
     });
+}
+
+/// The colour of `voice` from the installed printer, white when none is.
+pub fn color(voice: Voice) -> Color {
+    let mut color = Color::White;
+    PRINTER.with(|slot| {
+        if let Some(printer) = slot.borrow().as_ref() {
+            color = printer.color(voice);
+        }
+    });
+    color
 }
 
 /// Print `text` in `voice`.
@@ -182,21 +200,86 @@ pub fn newline(voice: Voice) {
 }
 
 /// Close whatever line the printer has open, if any: [`note`] uses this so a
-/// dim note never shares a line with the voice before it.
+/// note never shares a line with the voice before it.
 pub fn close() {
     with(Printer::close)
+}
+
+/// A note of its own line, in a colour of its own and bold: closes the line
+/// the previous voice left open, so a note never shares a line with another
+/// voice.
+pub fn note_styled(text: &str, color: Color, bold: bool) {
+    close();
+    crate::log::write(&format!("{text}\n"));
+    if text.is_empty() {
+        return;
+    }
+    let painted = text.color(color);
+    println!("{}", if bold { painted.bold() } else { painted.dimmed() });
+    let _ = std::io::Write::flush(&mut std::io::stdout());
 }
 
 /// Dim text on its own line: closes the line the previous voice left open,
 /// so a note never shares a line with another voice.
 pub fn note(text: &str) {
-    close();
-    if !text.is_empty() {
-        crate::log::write(&format!("{text}\n"));
+    note_styled(text, Color::White, false);
+}
+
+/// The note of a request: the context size, the elapsed time and the rate,
+/// bold in the colour of the voice that just spoke.
+pub fn request_note(text: &str, voice: Voice) {
+    note_styled(text, color(voice), true);
+}
+
+/// The footer of a tool call: the elapsed time and the round counter, bold in
+/// the colour of the `$` when the command exited 0, bold red when it did not.
+pub fn tool_footer(text: &str, exit: i32) {
+    let color = if exit == 0 {
+        color(Voice::Shell)
+    } else {
+        Color::Red
+    };
+    note_styled(text, color, true);
+}
+
+/// A note in bold red of its own line: an error, an interruption, a limit
+/// reached.
+pub fn note_red(text: &str) {
+    note_styled(text, Color::Red, true);
+}
+
+/// Tool output as it reached the terminal: the colours the command itself
+/// sent, kept; every other control char dropped; spaces kept. The model still
+/// sees the raw output in the tool message.
+pub fn printable(output: &str) -> String {
+    let mut out = String::with_capacity(output.len());
+    let mut chars = output.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            if !c.is_control() || c == '\n' {
+                out.push(c);
+            }
+            continue;
+        }
+        // An escape follows: kept whole when it paints a colour (a `CSI` whose
+        // final byte is `m`), dropped otherwise. A `CSI` runs until its final
+        // byte; any other escape is a single char.
+        match chars.next() {
+            Some('[') => {
+                let mut run = String::from("\u{1b}[");
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        run.push(c);
+                        if c == 'm' {
+                            out.push_str(&run);
+                        }
+                        break;
+                    }
+                    run.push(c);
+                }
+            }
+            _ => {}
+        }
     }
-    if text.is_empty() {
-        return;
-    }
-    println!("{}", text.dimmed());
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    out
 }

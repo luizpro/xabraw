@@ -36,21 +36,24 @@ pub fn session_name(user: &str) -> String {
         .unwrap_or(base)
 }
 
-/// Drop everything the terminal needs to draw: ANSI escape sequences and the
-/// control chars left over, except LF: the newline a command prints is its text.
-/// Every other control char, TAB among them, is dropped.
+/// Drop everything the terminal needs to draw: ANSI escape sequences, whole
+/// body and all, and the control chars left over, except the whitespace --
+/// spaces, tabs, line breaks -- which the command prints as its own text.
 fn printable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c != '\u{1b}' {
-            if !c.is_control() || c == '\n' {
+            if !c.is_control() || c.is_whitespace() {
                 out.push(c);
             }
             continue;
         }
-        // An escape follows: drop it whole. `CSI` runs until its final byte,
-        // any other escape is a single char.
+        // An escape follows: the whole sequence goes, body and all. `CSI`
+        // runs until its final byte; a string sequence (`OSC`, `DCS`, ...)
+        // runs until its terminator (BEL, `ST`, or a final byte), `ST`
+        // being an `ESC` of its own, then `\`; any other escape is a
+        // single char.
         match chars.next() {
             Some('[') => {
                 for c in chars.by_ref() {
@@ -59,8 +62,18 @@ fn printable(text: &str) -> String {
                     }
                 }
             }
-            Some(_) => {}
-            None => break,
+            Some(']') | Some('P') | Some('X') | Some('^') | Some('_') => loop {
+                match chars.next() {
+                    Some('\u{7}') | Some('\u{92}') => break,
+                    Some('\u{1b}') if chars.clone().next() == Some('\\') => {
+                        chars.next();
+                        break;
+                    }
+                    Some(c) if ('\u{40}'..='\u{7e}').contains(&c) => break,
+                    _ => {}
+                }
+            },
+            Some(_) | None => {}
         }
     }
     out

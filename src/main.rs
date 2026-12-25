@@ -473,10 +473,10 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
             // The output starts on its own bare line: the `$` only marks the
             // command that ran, never what it printed.
             theme::newline(Voice::Shell);
-            // The output reaches the terminal as the command printed it: the
-            // colours it sent are kept, every other control char dropped, the
-            // LF a command prints among them as its own text. The model still
-            // sees the raw `output` in the tool message.
+            // The output reaches the terminal as the command printed it:
+            // every control char dropped, the LF a command prints among them
+            // as its own text. The model still sees the raw `output` in the
+            // tool message.
             theme::unlabeled(Voice::Shell, &theme::printable(&output));
             if interrupted {
                 theme::note_red("[tool call interrupted by user]");

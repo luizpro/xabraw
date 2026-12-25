@@ -117,10 +117,12 @@ of every turn, so a branch switch shows up on the next prompt.
 assistant message, then the tool-call loop bounded by `--max-tool-rounds`. After
 each completion a note prints the context size, the elapsed time and the
 completion rate in raw tokens per second. Each call prints its `$ command`
-line before execution, runs via `tools::exec`, clips the printed output to
-printable characters (LF kept, other control chars dropped), and feeds the raw
-output back as a `tool` message followed by a note with elapsed time, exit
-status and round counter. An interrupted generation is pushed as an assistant
+line (bold `$`, the command in the colour of the voice) before execution, runs
+via `tools::exec`, prints the output under its own `raw: ` label -- the colours
+the command sent kept, every other control sequence dropped whole, LF kept --
+and feeds the raw output back as a `tool` message followed by a bold note with
+the elapsed time, the exit status and the round counter, bold red when the
+command did not exit 0. An interrupted generation is pushed as an assistant
 message and the turn ends; an interrupted tool call ends the turn with a
 `[tool call interrupted by user]` note; reaching the round limit answers each
 pending call with `[tool round limit reached]`.

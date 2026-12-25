@@ -248,37 +248,45 @@ pub fn note_red(text: &str) {
     note_styled(text, Color::Red, true);
 }
 
-/// Tool output as it reached the terminal: the colours the command itself
-/// sent, kept; every other control char dropped; spaces kept. The model still
-/// sees the raw output in the tool message.
+/// Tool output as it reached the terminal: every escape sequence dropped
+/// whole, its body and all, and every other control char dropped except
+/// the whitespace -- spaces, tabs, line breaks -- the command prints as
+/// its own text. The model still sees the raw output in the tool message.
 pub fn printable(output: &str) -> String {
     let mut out = String::with_capacity(output.len());
     let mut chars = output.chars();
     while let Some(c) = chars.next() {
         if c != '\u{1b}' {
-            if !c.is_control() || c == '\n' {
+            if !c.is_control() || c.is_whitespace() {
                 out.push(c);
             }
             continue;
         }
-        // An escape follows: kept whole when it paints a colour (a `CSI` whose
-        // final byte is `m`), dropped otherwise. A `CSI` runs until its final
-        // byte; any other escape is a single char.
+        // An escape follows: the whole sequence goes, body and all. `CSI`
+        // runs until its final byte; a string sequence (`OSC`, `DCS`, ...)
+        // runs until its terminator (BEL, `ST`, or a final byte), `ST`
+        // being an `ESC` of its own, then `\`; any other escape is a
+        // single char.
         match chars.next() {
             Some('[') => {
-                let mut run = String::from("\u{1b}[");
                 for c in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
-                        run.push(c);
-                        if c == 'm' {
-                            out.push_str(&run);
-                        }
                         break;
                     }
-                    run.push(c);
                 }
             }
-            _ => {}
+            Some(']') | Some('P') | Some('X') | Some('^') | Some('_') => loop {
+                match chars.next() {
+                    Some('\u{7}') | Some('\u{92}') => break,
+                    Some('\u{1b}') if chars.clone().next() == Some('\\') => {
+                        chars.next();
+                        break;
+                    }
+                    Some(c) if ('\u{40}'..='\u{7e}').contains(&c) => break,
+                    _ => {}
+                }
+            },
+            Some(_) | None => {}
         }
     }
     out

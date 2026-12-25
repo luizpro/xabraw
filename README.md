@@ -246,12 +246,15 @@ object.
 
 The conversation is printed in four voices — `user`, `think`, `model` and
 `shell` — each with its own ANSI colour (`--color-*`) and a bold label; a voice
-never shares a line with another one. The `$ command` line is printed as soon
-as the call arrives, before it runs, so a slow command never looks like a hung
-inference. Tool output arrives unlabeled (the `$`
-only marks the command, never what it printed), followed by a note with the
-friendly elapsed time, the exit status and the round counter
-(`(2s, exit 0, 1/3)`). Before each request, a note carries the current context
+never shares a line with another one. A tool call prints its `$ command` line
+as soon as the call arrives, before it runs, so a slow command never looks
+like a hung inference: the `$` is bold in the colour of the voice and the
+command itself only in that colour. The output arrives on a line of its own
+under a `raw: ` label, as the command printed it (the colours it sent kept,
+every other control sequence dropped), followed by a bold note with the
+friendly elapsed time, the exit status and the round counter (`2s 3/5`), bold
+red when the command did not exit 0. Before each request, a note carries the
+current context
 size, the elapsed time and the completion rate in raw tokens per second
 (`(9.57 kB, 312ms, 115 tok/s)`).
 

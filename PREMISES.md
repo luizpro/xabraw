@@ -37,9 +37,12 @@ Every claim below is one the code has to keep.
   `shell`. Each voice has its own ANSI colour and a bold label. A voice never
   shares a line with another one.
 - The `$ command` line is printed as soon as the call arrives, before it runs,
-  so a slow command does not look like a hung inference.
-- Tool output arrives unlabeled, followed by a note with elapsed time, exit
-  status, and round counter `(2s, exit 0, 1/3)`.
+  so a slow command does not look like a hung inference: the `$` is bold in
+  the colour of the voice, the command itself only in that colour.
+- Tool output arrives on a line of its own under its `raw: ` label, as the
+  command printed it -- the colours it sent kept, every other control sequence
+  dropped -- followed by a bold note (red when the command did not exit 0)
+  with elapsed time, exit status, and round counter `(2s, exit 0, 1/3)`.
 - Before each request, a note carries the current context size in
   human-readable units.
 - A request that cannot be sent, is refused with a retryable status (408,

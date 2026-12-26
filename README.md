@@ -124,27 +124,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.22`:
+`ghcr.io/luizpro/xabraw:0.0.23`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.22
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.23
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.22
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.23
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.22
+  ghcr.io/luizpro/xabraw:0.0.23
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.22
+  ghcr.io/luizpro/xabraw:0.0.23
 ```
 
 ## Usage
@@ -161,8 +161,9 @@ xabraw prompt               # the bundled template system prompt (raw,
 xabraw tool shell '{"command":"uname -a"}'   # run one tool locally
 ```
 
-The prompt shows the username, the working directory (relative to `~`) and the
-current git branch: `username path branch >`, rebuilt after every turn.
+The prompt shows the username, the working directory (relative to `~`), the
+current git branch and its status: `user path branch:status > `, rebuilt
+after every turn.
 The REPL understands six lines of its own: `/help`, `/reset` (drops the
 conversation, keeps the system prompt), `/compact` (asks the model for a
 summary of the middle of the conversation and keeps the system prompt),
@@ -192,7 +193,7 @@ unless set |
 | `--color-think` | `XABRAW_COLOR_THINK` | `think` voice colour; `magenta` |
 | `--color-model` | `XABRAW_COLOR_MODEL` | `model` voice colour; `cyan` |
 | `--color-shell` | `XABRAW_COLOR_SHELL` | `shell` voice colour; `yellow` |
-| `--user` | `USER` (native) | prompt name (`user path branch >`) |
+| `--user` | `USER` (native) | prompt name (`user path branch:status > `) |
 | `--system` | `XABRAW_SYSTEM` | extra lines appended to the system prompt |
 | `--temp-dir` | `XABRAW_TEMP_DIR` | per-session subdir of the temp root |
 | `--editor` | `EDITOR` | editor for `Ctrl-E` and `/review`; off when unset |
@@ -201,6 +202,7 @@ unless set |
 | `--max-tokens` | `XABRAW_MAX_TOKENS` | `4096` completion tokens per request |
 | `--tool-timeout` | `XABRAW_TOOL_TIMEOUT` | `120` seconds per tool call |
 | `--max-context-chars` | `XABRAW_MAX_CONTEXT_CHARS` | `1048576` (`0` = none) |
+| `--max-context-tokens` | `XABRAW_MAX_CONTEXT_TOKENS` | `0` = endpoint window |
 | `--request-attempts` | `XABRAW_REQUEST_ATTEMPTS` | `0` (no retry) |
 | `--request-timeout` | `XABRAW_REQUEST_TIMEOUT` | `300` seconds per attempt |
 | `--request-backoff` | `XABRAW_REQUEST_BACKOFF` | `5` seconds, x2 per retry |
@@ -211,8 +213,8 @@ Every session writes itself to
 `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>.txt`,
 named after its start time: the conversation as the user saw it (labels, voices
 and notes included), with the colours and every other control char stripped out,
-with the LF a command prints as text kept, TAB among every other control char 
-dropped.
+with the whitespace a command prints as its own text -- space, tab, line
+breaks -- kept.
 The log is best effort; a failure to write it never interrupts the conversation.
 
 ## Tools
@@ -233,10 +235,10 @@ duplication, and binary files can only reach the context through a unix tool
 (`file`, `strings`, `od`, `wc -c`) rather than a raw dump.
 
 Tool output is clipped at `--max-tool-bytes` (16384 by default), shown with
-only printable chars: control chars (bell, escapes, cursor moves) never reach
-the LF a command prints as text kept, TAB among every other control char 
-dropped,
-though the model still sees the raw output.
+only printable chars: the whitespace a command prints as its own text -- space,
+tab, line breaks -- is kept, and every other control char (bell, escapes,
+cursor moves) never reaches the terminal, though the model still sees the raw
+output.
 
 Malformed JSON arguments come back to the model as an error naming the
 tool and the parse failure, instead of being silently read as an empty
@@ -250,13 +252,13 @@ never shares a line with another one. A tool call prints its `$ command` line
 as soon as the call arrives, before it runs, so a slow command never looks
 like a hung inference: the `$` is bold in the colour of the voice and the
 command itself only in that colour. The output arrives on a line of its own
-under a `raw: ` label, as the command printed it (the colours it sent kept,
-every other control sequence dropped), followed by a bold note with the
-friendly elapsed time, the exit status and the round counter (`2s 3/5`), bold
-red when the command did not exit 0. Before each request, a note carries the
-current context
-size, the elapsed time and the completion rate in raw tokens per second
-(`(9.57 kB, 312ms, 115 tok/s)`).
+as the command printed it and with no label of its own (the colours it sent
+kept, every other control sequence dropped), followed by a bold note with the
+friendly elapsed time and the round counter `2s 3/5`, bold
+red when the command did not exit 0. After each completion, a note carries the
+provider's own count of the prompt in tokens, the elapsed time and the
+completion rate in raw tokens per second (`3001 tokens, 312ms, 115 tok/s`). A
+stream that carried no usage leaves the note without a size.
 
 ## FAQ
 
@@ -282,8 +284,8 @@ all on screen.
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor 
  keys), `colored`
-(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff`
-(elapsed time) and `humansize` (context size and completion rate notes).
+(output), `serde`/`serde_json` (payloads), `dirs` (home directory) and `jiff`
+(elapsed time).
 
 
 ## Prompts

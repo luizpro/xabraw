@@ -18,8 +18,9 @@ Every claim below is one the code has to keep.
 - Tool output is clipped at `--max-tool-bytes` (16384 by default; `0` keeps it
   whole). Each stream (stdout, stderr) gets half the budget. The result never
   exceeds the budget: the truncation note is part of it.
-- Control chars are stripped from terminal output (LF kept, TAB dropped), but
-  the model sees the raw output in the tool message.
+- Every control char is stripped from terminal output except the whitespace
+  the command prints as its own text -- space, tab, line breaks -- and the
+  model sees the raw output in the tool message.
 - Malformed JSON arguments come back to the model as an error naming the tool
   and the parse failure, instead of being silently read as an empty object.
 
@@ -39,12 +40,15 @@ Every claim below is one the code has to keep.
 - The `$ command` line is printed as soon as the call arrives, before it runs,
   so a slow command does not look like a hung inference: the `$` is bold in
   the colour of the voice, the command itself only in that colour.
-- Tool output arrives on a line of its own under its `raw: ` label, as the
+- Tool output arrives on a line of its own, unlabeled, as the
   command printed it -- the colours it sent kept, every other control sequence
   dropped -- followed by a bold note (red when the command did not exit 0)
-  with elapsed time, exit status, and round counter `(2s, exit 0, 1/3)`.
-- Before each request, a note carries the current context size in
-  human-readable units.
+  with the elapsed time and the round counter `2s 1/1`.
+- The context size is the provider's own count of the prompt,
+  `usage.prompt_tokens`: the one measure of the context the protocol offers,
+  and its source of truth. The note after each completion carries it in tokens;
+  a stream that carries no usage leaves the note without a size, never a byte
+  count of the harness's own.
 - A request that cannot be sent, is refused with a retryable status (408,
   425, 429, 5xx) or whose stream is cut before `[DONE]` is retried up
   to `--request-attempts` times (0 by default: no retry), waiting
@@ -57,8 +61,11 @@ Every claim below is one the code has to keep.
 
 ## Compaction
 
-- When the conversation exceeds `--max-context-chars` (1048576 by default; `0`
-  disables compaction), the middle is folded into a summary.
+- The endpoint is obliged to report the context window it holds. The metadata
+  probe reads it, and the ceiling compaction aims at is that window unless
+  `--max-context-tokens` states another. `--max-context-chars` (1048576 by
+  default; `0` disables compaction) is what is left of an endpoint that does
+  not report one.
 - The head (system prompt) and tail (newest user message and everything after)
   are kept whole; only the middle is replaced by a summary.
 - The summary is generated via the compaction prompt, which asks the model for
@@ -74,10 +81,12 @@ Every claim below is one the code has to keep.
 - The compaction prompt works the same way.
 - Both are plain text, compiled in with `include_str!` and seeded into the
   config dir on first run.
-- The REPL prompt is `username path branch >`, rebuilt after every turn.
+- The REPL prompt is `user path branch:status > `, rebuilt after every turn:
+  the branch and the status are read again on every call.
 - The bundled templates render `{{cwd}}`, `{{temp}}`, `{{config}}`, `{{tasks}}`,
   `{{model}}`, `{{version}}`, `{{tool_timeout}}`, `{{max_tool_bytes}}` and
-  `{{max_tool_rounds}}` from the resolved command line: the prompt never lies
+  `{{max_tool_rounds}}` from the resolved command line -- except `{{model}}`,
+  which is the name the endpoint answered with: the prompt never lies
   about a limit the user changed.
 
 ## Session logs
@@ -86,8 +95,8 @@ Every claim below is one the code has to keep.
   `$HOME/.xabraw_sessions/<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>.txt`, named after
   its start time.
 - The log holds the conversation exactly as the user saw it (labels, voices,
-  and notes included), with colours and control chars stripped out (LF kept,
-  TAB dropped).
+  and notes included), with colours and control chars stripped out, except the
+  whitespace the command prints as its own text -- space, tab, line breaks.
 - The log is best effort; a failure to write it never interrupts the
   conversation.
 
@@ -123,21 +132,18 @@ Every claim below is one the code has to keep.
 - Both premises are asserted in `src/main.rs` (`_premises`): the compiler
   checks that `Cli` implements `clap::Parser` and `Command`
   `clap::Subcommand`, which only the derive macros provide.
+- The model name is the server's: the metadata the endpoint reports about
+  itself is the source of truth, and `--model`/`XABRAW_MODEL` only states what
+  to ask for. The name in the `/help` line, in `config`, in the label of the
+  `model` voice and rendered in `{{model}}` is the one the server gave back,
+  not the one typed.
 
 ## Dependencies
 
 - Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
   SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor
   keys), `colored` (output), `serde`/`serde_json` (payloads), `dirs` (home
-  directory), `jiff` (tool elapsed time) and `humansize` (context size note).
-
-## Philosophy
-## Dependencies
-
-- Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
-  SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor
-  keys), `colored` (output), `serde`/`serde_json` (payloads), `dirs` (home
-  directory), `jiff` (tool elapsed time) and `humansize` (context size note).
+  directory), `jiff` (tool elapsed time).
 
 ## Philosophy
 

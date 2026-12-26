@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use humansize::{DECIMAL, format_size};
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
 
@@ -98,8 +97,11 @@ cli! {
     /// Maximum completion tokens per request.
     max_tokens: usize, "max-tokens", "XABRAW_MAX_TOKENS", default = "4096";
     /// Fold the conversation to this many characters before each request (0 keeps
-    /// it whole); assumes a provider with a 256k-token context.
+    /// it whole); the ceiling of an endpoint that reports no window.
     max_context_chars: usize, "max-context-chars", "XABRAW_MAX_CONTEXT_CHARS", default = "1048576";
+    /// Fold the conversation to this many tokens before each request, on the count the
+    /// endpoint itself gives (0: the ceiling is the window the endpoint reports).
+    max_context_tokens: usize, "max-context-tokens", "XABRAW_MAX_CONTEXT_TOKENS", default = "0";
     /// Attempts after the first when the endpoint is unavailable (0: no retry).
     request_attempts: usize, "request-attempts", "XABRAW_REQUEST_ATTEMPTS", default = "0";
     /// Seconds one request may take before it is given up on and retried.
@@ -203,11 +205,18 @@ fn context_size(messages: &[Value]) -> usize {
         .sum()
 }
 
-/// The compaction prompt: the file in the config dir if the user edited it,
-/// the bundled template otherwise.
+/// The compaction prompt: the file in the config dir if the user edited it --
+/// rendered like the bundled template -- the bundled template when the file
+/// is missing, unreadable or holds nothing but whitespace.
 fn compaction_prompt(temp: &Path, vars: &prompt::Vars) -> Result<String> {
     let path = xabraw_path("compaction_prompt.txt", &None)?;
-    Ok(std::fs::read_to_string(&path).unwrap_or_else(|_| prompt::compaction(temp, vars)))
+    Ok(std::fs::read_to_string(&path)
+        .ok()
+        .filter(|text| !text.trim().is_empty())
+        .map_or_else(
+            || prompt::compaction(temp, vars),
+            |text| prompt::render(&text, temp, vars),
+        ))
 }
 
 /// One summarising completion: head plus middle, asking for the summary.
@@ -240,17 +249,24 @@ async fn summarise(
 async fn compact(
     ep: &Endpoint,
     messages: &mut Vec<Value>,
-    max_chars: usize,
-    temp: &Path,
-    vars: &prompt::Vars,
+    cfg: &TurnConfig<'_>,
+    ctx: &mut Context,
     force: bool,
 ) -> bool {
-    let size = |message: &Value| message.to_string().len();
-    let total = messages.iter().map(size).sum::<usize>();
+    let bytes = context_size(messages);
+    // What the check measures and what it is measured against, in one unit: the
+    // ceiling in tokens when there is one, `--max-context-chars` when there is
+    // not. The reserve is what the completion and one tool output will add
+    // before the next check, so the ceiling is reached with room to answer.
+    let ceiling = ctx.ceiling.filter(|ceiling| *ceiling > 0);
+    let (now, limit, unit) = match ceiling {
+        Some(ceiling) => (ctx.projected(bytes) + ctx.reserve, ceiling, "tokens"),
+        None => (bytes, cfg.max_chars, "chars"),
+    };
     // The budget is checked before the message count: a conversation of two
     // messages that is already over budget has nothing to summarise, but it is
     // not silently over budget either -- the user is told.
-    if !force && (max_chars == 0 || total <= max_chars) {
+    if !force && !ctx.over(bytes, cfg.max_chars) {
         return false;
     }
     if messages.len() < 3 {
@@ -262,7 +278,7 @@ async fn compact(
         } else {
             eprintln!(
                 "{}",
-                format!("[context over budget: {total} > {max_chars} chars, and there is nothing to drop]").dimmed()
+                format!("[context over budget: {now} > {limit} {unit}, and there is nothing to drop]").dimmed()
             );
         }
         return false;
@@ -281,7 +297,7 @@ async fn compact(
         } else {
             eprintln!(
                 "{}",
-                format!("[context over budget: initial prompt plus newest request alone is {total} > {max_chars} chars]").dimmed()
+                format!("[context over budget: initial prompt plus newest request alone is {now} > {limit} {unit}]").dimmed()
             );
         }
         return false;
@@ -289,12 +305,12 @@ async fn compact(
     let head = &messages[..1];
     let middle = &messages[1..last_user];
     let tail = messages[last_user..].to_vec();
-    let summary = match summarise(ep, head, middle, temp, vars).await {
+    let summary = match summarise(ep, head, middle, cfg.temp, &cfg.vars).await {
         Ok(text) if !text.is_empty() => text,
         _ => {
             eprintln!(
                 "{}",
-                format!("[context still over budget: {total} > {max_chars} chars; the summary could not be written, nothing was dropped]").dimmed()
+                format!("[context still over budget: {now} > {limit} {unit}; the summary could not be written, nothing was dropped]").dimmed()
             );
             return false;
         }
@@ -307,24 +323,97 @@ async fn compact(
     ];
     compacted.append(&mut tail.clone());
     *messages = compacted;
-    let after = messages.iter().map(size).sum::<usize>();
-    if after > max_chars {
+    let after = context_size(messages);
+    // The middle is gone: the next request counts as much as it carries again.
+    ctx.reset();
+    let kept = match ceiling {
+        Some(_) => ctx.projected(after) + ctx.reserve,
+        None => after,
+    };
+    if kept > limit {
         eprintln!(
             "{}",
-            format!("[context still over budget: {after} > {max_chars} chars, prompt, summary and newest request are kept whole]").dimmed()
+            format!("[context still over budget: {kept} > {limit} {unit}, prompt, summary and newest request are kept whole]").dimmed()
         );
     } else {
         eprintln!(
             "{}",
             format!(
-                "[context compacted: {dropped} middle messages summarised, {before} > {} messages, {total} > {after} chars]",
-                messages.len()
+                "[context compacted: {dropped} middle messages summarised, {before} > {} messages, {now} > {kept} {unit}]",
+                messages.len(),
             )
             .dimmed()
         );
     }
     true
 }
+
+/// first turn of a session estimates more tokens than it carries and compacts
+/// early rather than late. The first request the endpoint counts replaces it.
+const DEFAULT_BYTES_PER_TOKEN: f64 = 3.0;
+
+/// What the harness knows about the context it is about to send. The endpoint
+/// counts the prompt of every request that carries usage; that count anchors
+/// the estimate and the same request -- its bytes and its counted tokens --
+/// measures the bytes per token the rest is estimated with. Nothing is assumed
+/// once one request has been counted.
+struct Context {
+    /// Tokens the endpoint counted for the last request it counted, with the
+    /// bytes that request had.
+    anchor: Option<(usize, usize)>,
+    /// Bytes per token, measured, smoothed on the last sample.
+    ratio: Option<f64>,
+    /// The ceiling in tokens: `--max-context-tokens`, or the window the server
+    /// reported. `None` leaves `--max-context-chars` the only trigger.
+    ceiling: Option<usize>,
+    /// Tokens the completion and one tool output add before the next check, so
+    /// the ceiling is reached with room to answer it.
+    reserve: usize,
+}
+
+impl Context {
+    /// Tokens `bytes` of JSON are estimated to carry.
+    fn estimate(&self, bytes: usize) -> usize {
+        (bytes as f64 / self.ratio.unwrap_or(DEFAULT_BYTES_PER_TOKEN)).ceil() as usize
+    }
+
+    /// Tokens the next request will carry: the anchor plus what the conversation
+    /// grew since it, or all of it when no request has been counted yet.
+    fn projected(&self, bytes: usize) -> usize {
+        match self.anchor {
+            Some((tokens, at)) if bytes >= at => tokens + self.estimate(bytes - at),
+            _ => self.estimate(bytes),
+        }
+    }
+
+    /// Over the ceiling in tokens when there is one, over `--max-context-chars`
+    /// when there is not.
+    fn over(&self, bytes: usize, max_chars: usize) -> bool {
+        match self.ceiling {
+            Some(ceiling) if ceiling > 0 => self.projected(bytes) + self.reserve > ceiling,
+            _ => max_chars != 0 && bytes > max_chars,
+        }
+    }
+
+    /// Fold in what the endpoint counted for the request of `bytes` bytes: the
+    /// anchor for the next estimate and a sample of the ratio.
+    fn observe(&mut self, bytes: usize, prompt: u64, completion: u64) {
+        if prompt == 0 {
+            return;
+        }
+        self.anchor = Some(((prompt + completion) as usize, bytes));
+        let sample = bytes as f64 / prompt as f64;
+        self.ratio = Some(match self.ratio {
+            Some(old) => 0.7 * old + 0.3 * sample,
+            None => sample,
+        });
+    }
+    /// A compaction replaced the middle: the next request re-anchors.
+    fn reset(&mut self) {
+        self.anchor = None;
+    }
+}
+
 /// Limits and flags shared by a single turn of the conversation.
 struct TurnConfig<'a> {
     rounds: usize,
@@ -370,33 +459,50 @@ async fn shell(command: &str, cfg: &TurnConfig<'_>) -> bool {
     }
 }
 
-async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) -> Result<()> {
+async fn turn(
+    ep: &Endpoint,
+    messages: &mut Vec<Value>,
+    cfg: &TurnConfig<'_>,
+    ctx: &mut Context,
+) -> Result<()> {
     let TurnConfig {
         rounds,
-        max_chars,
         max_bytes,
-        vars,
-        temp,
         timeout,
+        max_chars: _,
+        vars: _,
+        temp: _,
         editor: _,
     } = cfg;
-    let (rounds, max_chars, max_bytes, timeout, temp) =
-        (*rounds, *max_chars, *max_bytes, *timeout, temp);
+    let (rounds, max_bytes, timeout) = (*rounds, *max_bytes, *timeout);
     let definitions = tools::definitions(timeout);
     let mut left = rounds;
     loop {
-        compact(ep, messages, max_chars, temp, vars, false).await;
+        compact(ep, messages, cfg, ctx, false).await;
+        let sent = context_size(messages);
         let client::Reply {
             content,
             reasoning,
             calls,
             interrupted,
             truncated,
+            prompt_tokens,
             completion_tokens,
             elapsed,
             ..
         } = ep.completion(messages, &definitions).await?;
-        let ctx = format_size(context_size(messages), DECIMAL);
+        // What the endpoint counted for the request of `sent` bytes anchors the
+        // next estimate; a request it did not count anchors nothing.
+        if let Some(prompt) = prompt_tokens {
+            ctx.observe(sent, prompt, completion_tokens.unwrap_or(0));
+        }
+        // The context size is the provider's own count of the prompt: the only
+        // measure of the context the protocol offers. A stream that carries no
+        // usage leaves the note without a size, never a byte count of its own.
+        let size = match prompt_tokens {
+            Some(tokens) => format!("{tokens} tokens, "),
+            None => String::new(),
+        };
         let secs = elapsed.as_secs_f64();
         let rate = match completion_tokens {
             Some(tokens) if secs > 0.0 => format!(", {} tok/s", (tokens as f64 / secs) as u64),
@@ -412,7 +518,7 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
         } else {
             Voice::Think
         };
-        theme::request_note(&format!("{ctx}, {time}{rate}"), spoke);
+        theme::request_note(&format!("{size}{time}{rate}"), spoke);
         theme::close();
         if truncated {
             theme::note(
@@ -520,12 +626,12 @@ async fn turn(ep: &Endpoint, messages: &mut Vec<Value>, cfg: &TurnConfig<'_>) ->
     }
     Ok(())
 }
-
 async fn repl(
     ep: &Endpoint,
     history: &Path,
     temp: &Path,
     cfg: &TurnConfig<'_>,
+    ctx: &mut Context,
     username: &str,
     system: &str,
 ) -> Result<()> {
@@ -551,7 +657,7 @@ async fn repl(
             Ok(line) if line.trim_start() == "/compact" => {
                 let before = messages.len();
                 let total = context_size(&messages);
-                if compact(ep, &mut messages, cfg.max_chars, cfg.temp, &cfg.vars, true).await {
+                if compact(ep, &mut messages, cfg, ctx, true).await {
                     theme::note(
                         &format!(
                             "conversation compacted: {before} > {} messages, {} > {} bytes",
@@ -607,7 +713,7 @@ async fn repl(
                             // regular prompt arm: the history is saved and the
                             // error reported, so the lines typed before it are
                             // never lost.
-                            if let Err(err) = turn(ep, &mut messages, cfg).await {
+                            if let Err(err) = turn(ep, &mut messages, cfg, ctx).await {
                                 editor.save_history(history).ok();
                                 theme::note(&format!("{err}").red().to_string());
                             }
@@ -661,7 +767,7 @@ async fn repl(
                 // A failed turn does not end the session: the history is saved
                 // before the error is reported, so a request error (network
                 // blip, 4xx, malformed stream) keeps every line typed here.
-                if let Err(err) = turn(ep, &mut messages, cfg).await {
+                if let Err(err) = turn(ep, &mut messages, cfg, ctx).await {
                     editor.save_history(history).ok();
                     theme::note(&format!("{err}").red().to_string());
                 }
@@ -728,14 +834,6 @@ async fn main() {
 async fn run() -> Result<()> {
     let cli = Cli::parse();
     let theme = theme_of(&cli)?;
-    theme::install(theme::Printer::new(
-        theme,
-        theme::Labels {
-            think: "think: ".into(),
-            model: "model: ".into(),
-            shell: "$ ".into(),
-        },
-    ));
     let temp = temp_dir(&cli);
     std::fs::create_dir_all(&temp)?;
     // One file per session, installed before anything is printed, so the whole
@@ -747,8 +845,42 @@ async fn run() -> Result<()> {
             Err(err) => eprintln!("{}", format!("cannot open session log: {err}").red()),
         }
     }
+    // The endpoint says what it serves and how much window it holds; that is
+    // the source of truth for the model name, and the window is the ceiling the
+    // compaction aims at. A server that answers neither leaves the command line.
+    let mut ep = Endpoint::new(
+        &cli.url,
+        &cli.model,
+        cli.max_tokens,
+        cli.api_key.clone(),
+        cli.auth_user.clone().zip(cli.auth_pass.clone()),
+        client::Retry {
+            attempts: cli.request_attempts,
+            timeout: Duration::from_secs(cli.request_timeout.max(1)),
+            backoff: Duration::from_secs(cli.request_backoff),
+        },
+    );
+    let meta = ep.metadata().await;
+    let model = meta
+        .models
+        .iter()
+        .find(|id| id.as_str() == cli.model.as_str())
+        .or(match meta.models.as_slice() { [only] => Some(only), _ => None })
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| cli.model.clone());
+    ep.set_model(&model);
+    // The model voice is labelled with the name the endpoint gave back, not the
+    // one typed: the label is the model, and the model is the server's.
+    theme::install(theme::Printer::new(
+        theme,
+        theme::Labels {
+            think: "think: ".into(),
+            model: format!("{model}: "),
+            shell: "$ ".into(),
+        },
+    ));
     let vars = prompt::Vars {
-        model: cli.model.clone(),
+        model,
         max_tool_bytes: cli.max_tool_bytes,
         max_tool_rounds: cli.max_tool_rounds,
         tool_timeout: Duration::from_secs(cli.tool_timeout.max(1)),
@@ -769,18 +901,6 @@ async fn run() -> Result<()> {
     if editor::editor_command(&cli.editor).is_none() {
         eprintln!("{}", "no editor: Ctrl-E and /review cannot edit".yellow());
     }
-    let ep = Endpoint::new(
-        &cli.url,
-        &cli.model,
-        cli.max_tokens,
-        cli.api_key.clone(),
-        cli.auth_user.clone().zip(cli.auth_pass.clone()),
-        client::Retry {
-            attempts: cli.request_attempts,
-            timeout: Duration::from_secs(cli.request_timeout.max(1)),
-            backoff: Duration::from_secs(cli.request_backoff),
-        },
-    );
     let cfg = TurnConfig {
         rounds: cli.max_tool_rounds,
         max_chars: cli.max_context_chars,
@@ -790,12 +910,25 @@ async fn run() -> Result<()> {
         editor: cli.editor.clone(),
         vars: vars.clone(),
     };
+    // The ceiling: what the command line declared, else the window the server
+    // reported. The reserve is the completion plus one tool output, in tokens.
+    let mut context = Context {
+        anchor: None,
+        ratio: None,
+        ceiling: if cli.max_context_tokens > 0 {
+            Some(cli.max_context_tokens)
+        } else {
+            meta.window
+        },
+        reserve: 0,
+    };
+    context.reserve = cli.max_tokens + context.estimate(cli.max_tool_bytes);
     match cli.command {
         Some(Command::Config) => println!(
             "{}",
             serde_json::to_string_pretty(&json!({
                 "url": cli.url,
-                "model": cli.model,
+                "model": vars.model.clone(),
                 "auth": { "bearer": cli.api_key.is_some(), "basic": cli.auth_user.is_some() && cli.auth_pass.is_some() },
                 "temp_dir": temp,
                 "history": history,
@@ -804,6 +937,9 @@ async fn run() -> Result<()> {
                 "tool_timeout_secs": cli.tool_timeout,
                 "max_tokens": cli.max_tokens,
                 "max_context_chars": cli.max_context_chars,
+                "max_context_tokens": cli.max_context_tokens,
+                "context_ceiling": context.ceiling,
+                "context_reserve": context.reserve,
                 "request_attempts": cli.request_attempts,
                 "request_timeout_secs": cli.request_timeout,
                 "request_backoff_secs": cli.request_backoff,
@@ -877,7 +1013,7 @@ async fn run() -> Result<()> {
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp, &vars)? }),
                 json!({ "role": "user", "content": text }),
             ];
-            turn(&ep, &mut messages, &cfg).await?;
+            turn(&ep, &mut messages, &cfg, &mut context).await?;
         }
         Some(Command::Run { .. }) => return Err("usage: xabraw run <prompt>".into()),
         Some(Command::Chat { prompt }) if !prompt.is_empty() => {
@@ -887,7 +1023,7 @@ async fn run() -> Result<()> {
                 json!({ "role": "system", "content": system_prompt(&cli.system, &temp, &vars)? }),
                 json!({ "role": "user", "content": text }),
             ];
-            turn(&ep, &mut messages, &cfg).await?;
+            turn(&ep, &mut messages, &cfg, &mut context).await?;
         }
         _ => {
             repl(
@@ -895,6 +1031,7 @@ async fn run() -> Result<()> {
                 &history,
                 &temp,
                 &cfg,
+                &mut context,
                 &cli.user,
                 &system_prompt(&cli.system, &temp, &vars)?,
             )
@@ -940,7 +1077,6 @@ fn _premises() {
 #[cfg(test)]
 mod tests {
     use super::files_below;
-    use std::path::Path;
 
     #[test]
     fn it_lists_files_at_every_depth() {

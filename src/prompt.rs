@@ -181,7 +181,7 @@ impl Vars {
 /// The bundled prompt template with `{{cwd}}`, `{{temp}}`, `{{config}}`,
 /// `{{tasks}}`, `{{tool_timeout}}`, `{{model}}`, `{{max_tool_bytes}}`,
 /// `{{max_tool_rounds}}` and `{{version}}` substituted.
-fn render(template: &str, temp: &Path, vars: &Vars) -> String {
+pub fn render(template: &str, temp: &Path, vars: &Vars) -> String {
     let cwd = std::env::current_dir()
         .unwrap_or_default()
         .display()

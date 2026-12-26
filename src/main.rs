@@ -940,7 +940,6 @@ fn _premises() {
 #[cfg(test)]
 mod tests {
     use super::files_below;
-    use std::path::Path;
 
     #[test]
     fn it_lists_files_at_every_depth() {

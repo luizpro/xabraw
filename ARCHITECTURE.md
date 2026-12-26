@@ -82,6 +82,12 @@ creates the temp dir, installs the session recorder, seeds the config files
 `TurnConfig`, then dispatches the subcommand. `theme_of()` turns the four
 `--color-*` names into a `Theme`, rejecting unknown colour names.
 
+Before the first request `run()` asks the endpoint what it serves
+(`Endpoint::metadata()`) and takes the model name from its answer: what the
+command line states is only what to ask for. The `Context` it builds after
+that carries the ceiling -- `--max-context-tokens`, else the reported window
+-- and the reserve, the completion plus one tool output in tokens.
+
 `ensure_file()` writes a file only when it does not exist: the user's edits to
 the prompts survive every later run.
 
@@ -90,8 +96,9 @@ edited it), falls back to the bundled template, and appends the `--system`
 extra lines. `compaction_prompt()` follows the same rule for the compaction
 prompt.
 
-`context_size()` is the byte count of the JSON of every message, used both for
-the context note and for the compaction decision.
+`context_size()` is the byte count of the JSON of every message: the figure
+the compaction check is taken on, and the anchor the token estimate grows from
+once the endpoint has counted a request.
 
 `temp_dir_default()` / `temp_dir()` build `$HOME/.xabraw_temp_files` plus one
 subdir per session, named like the session log, so parallel instances never mix
@@ -115,20 +122,23 @@ of every turn, so a branch switch shows up on the next prompt.
 
 `turn()` drives one conversation turn: compaction check, completion, the
 assistant message, then the tool-call loop bounded by `--max-tool-rounds`. After
-each completion a note prints the context size, the elapsed time and the
-completion rate in raw tokens per second. Each call prints its `$ command`
+each completion a note prints the provider's own count of the prompt in tokens
+(nothing when the stream carried no usage), the elapsed time and the completion
+rate in raw tokens per second. Each call prints its `$ command`
 line (bold `$`, the command in the colour of the voice) before execution, runs
-via `tools::exec`, prints the output under its own `raw: ` label -- the colours
-the command sent kept, every other control sequence dropped whole, LF kept --
-and feeds the raw output back as a `tool` message followed by a bold note with
-the elapsed time, the exit status and the round counter, bold red when the
-command did not exit 0. An interrupted generation is pushed as an assistant
+via `tools::exec`, prints the output unlabeled -- the colours the command sent
+kept, every other control sequence dropped whole, whitespace kept -- and feeds
+the raw output back as a `tool` message followed by a bold note with the
+elapsed time and the round counter, bold red when the command did not exit 0.
+An interrupted generation is pushed as an assistant
 message and the turn ends; an interrupted tool call ends the turn with a
 `[tool call interrupted by user]` note; reaching the round limit answers each
 pending call with `[tool round limit reached]`.
 
-`compact()` folds the middle of the conversation into a summary once it exceeds
-`--max-context-chars`: the head (system prompt) and the tail (newest user
+`compact()` folds the middle of the conversation into a summary once the
+projected token count passes the ceiling: the window the endpoint reports, or
+`--max-context-tokens` when it states another, or `--max-context-chars` when
+the endpoint reports none. The head (system prompt) and the tail (newest user
 message and everything after) stay whole. `summarise()` asks the endpoint for
 one short paragraph over head plus middle; if the summary cannot be written,
 nothing is dropped.
@@ -147,12 +157,21 @@ token and basic auth, and the `Retry` policy. `completion()` retries while the
 endpoint is unavailable, showing a dimmed note with the error, the wait and the
 attempt count; `attempt()` sends one request and reads the whole stream.
 
+`metadata()` asks the server what it is before the first request: `GET
+.../models` for the models it serves and the window of the one the requests
+name, `GET .../props` for the window llama.cpp runs, `POST .../api/show` for
+the `<arch>.context_length` Ollama keeps per model. `window_of()` reads the
+window under whichever name a server uses for it. Five seconds per probe and
+none of them required: a server that answers nothing leaves the command line
+to decide. `set_model()` takes the name the server reported, so every request
+after the first names it.
+
 `Call` is one tool call as it arrives: id, name and the raw JSON arguments,
 kept as text so the arguments reach the tool untouched. `Reply` is one
 completion: content, reasoning, tool calls, the `interrupted` / `truncated`
-flags, the endpoint-counted completion tokens and the request elapsed time.
-`reasoning_of()` picks the reasoning field the endpoint used (`reasoning`,
-`reasoning_content` or `thinking`).
+flags, the endpoint-counted prompt and completion tokens and the request
+elapsed time. `reasoning_of()` picks the reasoning field the endpoint
+used (`reasoning`, `reasoning_content` or `thinking`).
 
 `drain()` parses the SSE buffer line by line and feeds each `data:` line to the
 reply. Tool-call deltas are merged by index, not appended, so parallel calls
@@ -218,7 +237,7 @@ counter, context size, errors).
 `Recorder` wraps the session file handle: `new()` creates the file under the
 sessions dir, `append()` writes text best effort — a failing log never
 interrupts the conversation. `printable()` strips colours and control chars,
-keeping LF and dropping TAB.
+keeping the whitespace a command prints as its own text -- space, tab, LF.
 
 `sessions_root()` is `$HOME/.xabraw_sessions`, `session_name()` names a session
 after its user and start time (`<user>-<yyyy_mm_dd_hh_mm_ss>-<pid>`), the same

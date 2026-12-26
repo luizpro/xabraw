@@ -497,10 +497,11 @@ async fn turn(
             ctx.observe(sent, prompt, completion_tokens.unwrap_or(0));
         }
         // The context size is the provider's own count of the prompt: the only
-        // measure of the context the protocol offers. A stream that carries no
-        // usage leaves the note without a size, never a byte count of its own.
+        // measure of the context the protocol offers, printed the way a size is
+        // printed. A stream that carries no usage leaves the note without a
+        // size, never a byte count of the harness's own.
         let size = match prompt_tokens {
-            Some(tokens) => format!("{tokens} tokens, "),
+            Some(tokens) => format!("{}, ", humansize::format_size(tokens, humansize::DECIMAL)),
             None => String::new(),
         };
         let secs = elapsed.as_secs_f64();

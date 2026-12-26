@@ -256,9 +256,9 @@ as the command printed it and with no label of its own (the colours it sent
 kept, every other control sequence dropped), followed by a bold note with the
 friendly elapsed time and the round counter `2s 3/5`, bold
 red when the command did not exit 0. After each completion, a note carries the
-provider's own count of the prompt in tokens, the elapsed time and the
-completion rate in raw tokens per second (`3001 tokens, 312ms, 115 tok/s`). A
-stream that carried no usage leaves the note without a size.
+provider's own count of the prompt, printed the way a size is (`12.35 kB`), the
+elapsed time and the completion rate in raw tokens per second (`12.35 kB, 312ms,
+115 tok/s`). A stream that carried no usage leaves the note without a size.
 
 ## FAQ
 
@@ -284,8 +284,8 @@ all on screen.
 Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
 SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor 
  keys), `colored`
-(output), `serde`/`serde_json` (payloads), `dirs` (home directory) and `jiff`
-(elapsed time).
+(output), `serde`/`serde_json` (payloads), `dirs` (home directory), `jiff`
+(elapsed time) and `humansize` (the context note).
 
 
 ## Prompts

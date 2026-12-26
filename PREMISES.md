@@ -46,9 +46,10 @@ Every claim below is one the code has to keep.
   with the elapsed time and the round counter `2s 1/1`.
 - The context size is the provider's own count of the prompt,
   `usage.prompt_tokens`: the one measure of the context the protocol offers,
-  and its source of truth. The note after each completion carries it in tokens;
-  a stream that carries no usage leaves the note without a size, never a byte
-  count of the harness's own.
+  and its source of truth. The note after each completion prints it the way a
+  size is printed (`12.35 kB` for 12345 of them -- the unit is the formatter's,
+  the number tokens); a stream that carries no usage leaves the note without a
+  size, never a byte count of the harness's own.
 - A request that cannot be sent, is refused with a retryable status (408,
   425, 429, 5xx) or whose stream is cut before `[DONE]` is retried up
   to `--request-attempts` times (0 by default: no retry), waiting
@@ -143,7 +144,7 @@ Every claim below is one the code has to keep.
 - Kept deliberately small: `clap` (CLI, with `env` support), `reqwest` (HTTP,
   SSE), `tokio` (runtime, `SIGINT`), `rustyline` (REPL, file history, editor
   keys), `colored` (output), `serde`/`serde_json` (payloads), `dirs` (home
-  directory), `jiff` (tool elapsed time).
+  directory), `jiff` (tool elapsed time) and `humansize` (the context note).
 
 ## Philosophy
 

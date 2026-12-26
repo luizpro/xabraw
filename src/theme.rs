@@ -77,9 +77,13 @@ impl Printer {
         }
     }
 
-    /// Text of `voice`, in its colour; only the label is bold.
+    /// Text of `voice`, in its colour; only the label is bold. The model's
+    /// answer keeps the terminal's own colour: no style on the text itself.
     fn styled(&self, voice: Voice, text: &str) -> String {
-        text.color(self.theme.color(voice)).to_string()
+        match voice {
+            Voice::Model => text.to_string(),
+            voice => text.color(self.theme.color(voice)).to_string(),
+        }
     }
 
     /// Print `text` in `voice` on the current line, without touching the

@@ -122,10 +122,11 @@ of every turn, so a branch switch shows up on the next prompt.
 
 `turn()` drives one conversation turn: compaction check, completion, the
 assistant message, then the tool-call loop bounded by `--max-tool-rounds`. After
-each completion a note prints the provider's own count of the prompt in tokens
-(nothing when the stream carried no usage), the elapsed time and the completion
-rate in raw tokens per second. Each call prints its `$ command`
-line (bold `$`, the command in the colour of the voice) before execution, runs
+each completion a note prints the provider's own count of the prompt the way a
+size is printed (`humansize`, `12.35 kB`; nothing when the stream carried no
+usage), the elapsed time and the completion rate in raw tokens per second.
+Each call prints its `$ command` line (bold `$`, the command in the colour of
+the voice) before execution, runs
 via `tools::exec`, prints the output unlabeled -- the colours the command sent
 kept, every other control sequence dropped whole, whitespace kept -- and feeds
 the raw output back as a `tool` message followed by a bold note with the

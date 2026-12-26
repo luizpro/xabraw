@@ -32,11 +32,139 @@ pub struct Reply {
     pub calls: Vec<Call>,
     pub interrupted: bool,
     pub truncated: bool,
+    /// Prompt tokens the endpoint counted, when the stream carried usage: the
+    /// provider's own size of the context, the only one the protocol offers.
+    pub prompt_tokens: Option<u64>,
     /// Completion tokens the endpoint counted, when the stream carried usage.
     pub completion_tokens: Option<u64>,
     /// How long the request took, from send to `[DONE]`.
     pub elapsed: Duration,
     done: bool,
+}
+
+/// Seconds one metadata probe gets: the server answers or the run goes on
+/// with the command line.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What the server says about itself: the models it serves and the context
+/// window it holds. Anything it does not say stays `None`.
+#[derive(Debug, Default)]
+pub struct Metadata {
+    pub models: Vec<String>,
+    pub window: Option<usize>,
+}
+
+impl Endpoint {
+    /// Take a name the server reported: the requests name it from here on.
+    pub fn set_model(&mut self, model: &str) {
+        self.model = model.into();
+    }
+
+    /// The prefix the server's other routes hang off: the version prefix the
+    /// completions route sits in (`.../v1/chat/completions` -> `.../v1/`), since
+    /// `models` and `props` are siblings of `chat`, not of `completions`. A URL
+    /// without a version prefix falls back to its last `/`.
+    fn base(&self) -> String {
+        match self.url.rfind("/v1/") {
+            Some(at) => self.url[..at + 4].to_string(),
+            None => match self.url.rfind('/') {
+                Some(cut) => self.url[..=cut].to_string(),
+                None => self.url.clone(),
+            },
+        }
+    }
+
+    /// Ask the server what it is: the models it serves, the context window it
+    /// holds. Three routes, none of them required -- a server that answers
+    /// none leaves both empty, and the run goes on with the command line.
+    /// Each probe gets five seconds of its own and never fails the run.
+    pub async fn metadata(&self) -> Metadata {
+        let base = self.base();
+        let get = |url: String| async move {
+            let mut rb = self.http.get(&url).timeout(METADATA_TIMEOUT);
+            if let Some(key) = &self.api_key {
+                rb = rb.bearer_auth(key);
+            }
+            if let Some((user, pass)) = &self.basic {
+                rb = rb.basic_auth(user, Some(pass));
+            }
+            let response = rb.send().await.ok()?;
+            response.json::<Value>().await.ok()
+        };
+        let mut meta = Metadata::default();
+        if let Some(value) = get(format!("{base}models")).await {
+            let list = value.pointer("/data").and_then(Value::as_array);
+            meta.models = list
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|entry| entry.get("id")?.as_str())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            // The entry the requests name from here on carries the window the
+            // server holds for it, chosen as `run` chooses the model itself.
+            let chosen = list.and_then(|list| {
+                let named = |wanted: &str| {
+                    list.iter()
+                        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(wanted))
+                };
+                match (named(&self.model), list.len()) {
+                    (Some(entry), _) => Some(entry),
+                    (None, 1) => list.first(),
+                    _ => None,
+                }
+            });
+            if let Some(entry) = chosen {
+                meta.window = window_of(entry);
+            }
+        }
+        // llama.cpp answers /props with the window it runs, nested under the
+        // generation defaults every request starts with.
+        if let Some(value) = get(format!("{base}props")).await {
+            meta.window = window_of(&value)
+                .or_else(|| value.get("default_generation_settings").and_then(window_of))
+                .or(meta.window);
+        }
+        // Ollama answers /api/show with `<arch>.context_length` per model.
+        if meta.window.is_none() {
+            let mut rb = self
+                .http
+                .post(format!("{base}api/show"))
+                .json(&json!({ "name": self.model }))
+                .timeout(METADATA_TIMEOUT);
+            if let Some(key) = &self.api_key {
+                rb = rb.bearer_auth(key);
+            }
+            if let Some((user, pass)) = &self.basic {
+                rb = rb.basic_auth(user, Some(pass));
+            }
+            if let Ok(response) = rb.send().await
+                && let Ok(value) = response.json::<Value>().await
+            {
+                meta.window = value
+                    .get("model_info")
+                    .and_then(Value::as_object)
+                    .and_then(|fields| fields.values().find_map(|info| {
+                        let key = info.get("key")?.as_str()?;
+                        key.ends_with(".context_length")
+                            .then(|| info.get("value")?.as_u64())?
+                            .map(|n| n as usize)
+                    }));
+            }
+        }
+        meta
+    }
+}
+
+/// The context window a JSON object states, under whichever name the servers
+/// use for it.
+fn window_of(value: &Value) -> Option<usize> {
+    ["n_ctx", "context_length", "max_context_length", "max_model_len"]
+        .iter()
+        .filter_map(|key| value.get(*key))
+        .find_map(Value::as_u64)
+        .map(|n| n as usize)
 }
 
 fn reasoning_of(delta: &Value) -> Option<&str> {
@@ -258,6 +386,9 @@ fn drain(buf: &mut String, reply: &mut Reply) -> Result<()> {
             == Some("length")
         {
             reply.truncated = true;
+        }
+        if let Some(tokens) = value.pointer("/usage/prompt_tokens").and_then(Value::as_u64) {
+            reply.prompt_tokens = Some(tokens);
         }
         if let Some(tokens) = value
             .pointer("/usage/completion_tokens")

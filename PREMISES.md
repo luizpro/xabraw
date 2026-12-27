@@ -40,9 +40,9 @@ Every claim below is one the code has to keep.
 - The `$ command` line is printed as soon as the call arrives, before it runs,
   so a slow command does not look like a hung inference: the `$` is bold in
   the colour of the voice, the command itself only in that colour.
-- Tool output arrives on a line of its own, unlabeled, as the
-  command printed it -- the colours it sent kept, every other control sequence
-  dropped -- followed by a bold note (red when the command did not exit 0)
+- Tool output arrives on a line of its own, unlabeled, as the command printed
+  it -- every escape it sent dropped whole, so it carries no colours or
+  artifacts -- followed by a bold note (red when the command did not exit 0)
   with the elapsed time and the round counter `2s 1/1`.
 - The context size is the provider's own count of the prompt,
   `usage.prompt_tokens`: the one measure of the context the protocol offers,

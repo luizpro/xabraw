@@ -124,27 +124,27 @@ cargo install --path .
 ## Docker
 
 A Debian image with the harness and the redteam toolset:
-`ghcr.io/luizpro/xabraw:0.0.23`:
+`ghcr.io/luizpro/xabraw:0.0.24`:
 
 ```bash
 # interactive session; --rm removes the container on exit
-docker run --rm -it ghcr.io/luizpro/xabraw:0.0.23
+docker run --rm -it ghcr.io/luizpro/xabraw:0.0.24
 
 # use vim as the editor inside the container
-docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.23
+docker run --rm -it -e EDITOR=vim ghcr.io/luizpro/xabraw:0.0.24
 
 # deepseek endpoint
 docker run --rm -it \
   -e XABRAW_URL=https://api.deepseek.com/v1/chat/completions \
   -e XABRAW_API_KEY=sk-... \
   -e XABRAW_MODEL=deepseek-chat \
-  ghcr.io/luizpro/xabraw:0.0.23
+  ghcr.io/luizpro/xabraw:0.0.24
 
 # local inference: host network so the container reaches localhost:8080
 docker run --rm -it --network host \
   -e XABRAW_URL=http://127.0.0.1:8080/v1/chat/completions \
   -e XABRAW_MODEL=Qwen4-35B-A3B-Ultra.strata \
-  ghcr.io/luizpro/xabraw:0.0.23
+  ghcr.io/luizpro/xabraw:0.0.24
 ```
 
 ## Usage
@@ -252,9 +252,9 @@ never shares a line with another one. A tool call prints its `$ command` line
 as soon as the call arrives, before it runs, so a slow command never looks
 like a hung inference: the `$` is bold in the colour of the voice and the
 command itself only in that colour. The output arrives on a line of its own
-as the command printed it and with no label of its own (the colours it sent
-kept, every other control sequence dropped), followed by a bold note with the
-friendly elapsed time and the round counter `2s 3/5`, bold
+as the command printed it and with no label of its own (every escape it sent
+dropped whole, so no colours or artifacts remain, whitespace kept), followed by
+a bold note with the friendly elapsed time and the round counter `2s 3/5`, bold
 red when the command did not exit 0. After each completion, a note carries the
 provider's own count of the prompt, printed the way a size is (`12.35 kB`), the
 elapsed time and the completion rate in raw tokens per second (`12.35 kB, 312ms,

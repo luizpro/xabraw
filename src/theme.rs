@@ -108,14 +108,16 @@ impl Printer {
         self.print(voice, text);
     }
 
-    /// Print `text` in `voice` without its label, on the line already open:
-    /// for text that follows the labelled line of the same voice, like the
-    /// output of a tool under its `$ command` input.
-    pub fn unlabeled(&self, voice: Voice, text: &str) {
+    /// Print `text` in the terminal's own colour, without its label, on the
+    /// line already open: for text that follows the labelled line of the
+    /// same voice, like the output of a tool under its `$ command` input.
+    pub fn unlabeled(&self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.print(voice, text);
+        crate::log::write(text);
+        print!("{}", text);
+        let _ = std::io::stdout().flush();
     }
 
     /// Start the line of `voice`, printing its label. A voice change first
@@ -190,11 +192,11 @@ pub fn write(voice: Voice, text: &str) {
     with(|printer| printer.write(voice, text))
 }
 
-/// Print `text` in `voice` without its label, on a line of its own when the
-/// voice changed: used for text that follows the labelled line of the same
-/// voice (a tool output under its `$ command` input).
-pub fn unlabeled(voice: Voice, text: &str) {
-    with(|printer| printer.unlabeled(voice, text))
+/// Print `text` in the terminal's own colour, without its label, on a line of
+/// its own when the voice changed: the output of a tool, which follows its
+/// labelled `$ command` input.
+pub fn unlabeled(text: &str) {
+    with(|printer| printer.unlabeled(text))
 }
 
 /// End the current line and start a bare one of `voice`: no label, so the line

@@ -444,7 +444,7 @@ async fn shell(command: &str, cfg: &TurnConfig<'_>) -> bool {
         }
         tools::ShellResult::Completed(output, exit) => {
             theme::newline(Voice::Shell);
-            theme::unlabeled(Voice::Shell, &theme::printable(&output));
+            theme::unlabeled(&theme::printable(&output));
             theme::tool_footer(
                 &format!(
                     "{} 1/1",
@@ -584,7 +584,7 @@ async fn turn(
             // every control char dropped, the LF a command prints among them
             // as its own text. The model still sees the raw `output` in the
             // tool message.
-            theme::unlabeled(Voice::Shell, &theme::printable(&output));
+            theme::unlabeled(&theme::printable(&output));
             if interrupted {
                 theme::note_red("[tool call interrupted by user]");
                 messages.push(json!({

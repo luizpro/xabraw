@@ -126,11 +126,11 @@ each completion a note prints the provider's own count of the prompt the way a
 size is printed (`humansize`, `12.35 kB`; nothing when the stream carried no
 usage), the elapsed time and the completion rate in raw tokens per second.
 Each call prints its `$ command` line (bold `$`, the command in the colour of
-the voice) before execution, runs
-via `tools::exec`, prints the output unlabeled -- the colours the command sent
-kept, every other control sequence dropped whole, whitespace kept -- and feeds
-the raw output back as a `tool` message followed by a bold note with the
-elapsed time and the round counter, bold red when the command did not exit 0.
+the voice) before execution, runs via `tools::exec`, prints the output
+unlabeled -- every escape the command sent dropped whole, so it carries no
+colours or artifacts, whitespace kept -- and feeds the raw output back as a
+`tool` message followed by a bold note with the elapsed time and the round
+counter, bold red when the command did not exit 0.
 An interrupted generation is pushed as an assistant
 message and the turn ends; an interrupted tool call ends the turn with a
 `[tool call interrupted by user]` note; reaching the round limit answers each

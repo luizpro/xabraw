@@ -252,9 +252,9 @@ never shares a line with another one. A tool call prints its `$ command` line
 as soon as the call arrives, before it runs, so a slow command never looks
 like a hung inference: the `$` is bold in the colour of the voice and the
 command itself only in that colour. The output arrives on a line of its own
-as the command printed it and with no label of its own (the colours it sent
-kept, every other control sequence dropped), followed by a bold note with the
-friendly elapsed time and the round counter `2s 3/5`, bold
+as the command printed it and with no label of its own (every escape it sent
+dropped whole, so no colours or artifacts remain, whitespace kept), followed by
+a bold note with the friendly elapsed time and the round counter `2s 3/5`, bold
 red when the command did not exit 0. After each completion, a note carries the
 provider's own count of the prompt, printed the way a size is (`12.35 kB`), the
 elapsed time and the completion rate in raw tokens per second (`12.35 kB, 312ms,

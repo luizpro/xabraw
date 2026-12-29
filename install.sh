@@ -3,7 +3,7 @@
 # Audit it before running: the file is this same install.sh in the repo.
 set -eu
 
-version=0.0.22
+version=0.0.25
 name=xabraw-$version-x86_64.AppImage
 url=https://github.com/luizpro/xabraw/releases/download/v$version/$name
 

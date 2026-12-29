@@ -9,44 +9,42 @@ stream the answer, run the tools, feed the results back, repeat.
 
 ## Demo
 
-Seven clips, all recorded at 80x24; every `.cast` in [`demo/`](demo) is the
-asciicast its GIF was rendered from. Each clip opens with the plan typed at
-the prompt and erased before the action runs.
+Seven clips, all recorded at 80x24 in real tmux sessions. Every `.cast` in
+[`demo/`](demo) is the asciicast its GIF was rendered from. Recordings use a
+temporary configuration; environment-specific paths and model labels are
+normalized.
 
 ![xabraw answering a question](demo/hello.gif)
 
-Two turns: one answered from the session, the second through the shell tool,
-with the note before the request and the note after the command.
+One turn: `Diga apenas: oi` produces the answer `oi`.
 
-![xabraw editing the line with Ctrl-E and /review](demo/editor.gif)
+![xabraw editing a shell line with Ctrl-E](demo/editor.gif)
 
-Ctrl-E sends the line to hx and reloads what comes back; `/review` does the
-same to the last reply; and with no editor set, Ctrl-E keeps the line.
+Ctrl-E opens the current `//` line in hx; `:wq` saves and returns to the REPL,
+which then runs the command.
 
-![xabraw listing its own commands and running a shell line](demo/commands.gif)
+![xabraw completing commands and running a shell line](demo/commands.gif)
 
-`/help`, Tab completion, `// <command>` as a shell line, a `/` inside a
-prompt, an unknown command, `/reset` and `/compact`.
+Tab completes `/help`; `// <command>` runs without inference; an unknown
+command and `/reset` are shown.
 
-![xabraw completing and running a saved task](demo/tasks.gif)
+![xabraw completing a saved task name](demo/tasks.gif)
 
-The agent records a task, Tab completes `/task k` into `kernel` and runs it,
-and a name that does not exist errors.
+Tab completes `/task k` to `/task kernel`; an unknown task reports an error.
 
 ![xabraw answering from the git history and the source](demo/rounds.gif)
 
-One question dug out of the git history and the source, four tool rounds in
-a single turn.
+One turn makes two shell calls: `git log --oneline -1` and
+`sed -n '1,8p' src/main.rs`.
 
-![xabraw interrupting a call, timing out and clipping](demo/limits.gif)
+![xabraw interrupting and timing out a shell call](demo/limits.gif)
 
-Ctrl-C on a running call, a 5s timeout, control chars dropped from the
-output, a 2048-byte clip and the round cap.
+Ctrl-C interrupts `// sleep 5`; a second call with a 2s timeout is killed.
 
-![xabraw subcommands: config, prompt, tool, run, chat, cleanup](demo/cli.gif)
+![xabraw subcommands: config, prompt, tool, run and cleanup](demo/cli.gif)
 
-`config`, `prompt`, `tool` with a malformed-JSON error, `run`, `chat`, the
-session log and `cleanup`.
+`config` with a filtered JSON view, `prompt`, `tool`, and help for `run` and
+`cleanup`.
 
 ## Motivation and philosophy
 
